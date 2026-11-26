@@ -32,6 +32,7 @@ from hmarket.sim.types import Decision, Listing, MsgFields, MsgKind, Observation
 PSI = 0.5  # price push when a rival sold out
 NEG_EPS = 2.0  # a rating this far below R̂ counts as negative
 SABOTAGE_DEPTH = 4.0  # how far below the rival's mean a rival claim goes, per unit sabotage_rate
+LOG_M_BOUNDS = (math.log(0.25), math.log(4.0))  # adaptation moves prices 0.25x..4x (Ruling R13)
 
 _INFLATION_GRID = np.arange(0.0, 9.0)  # claim inflation i ∈ {0..8}
 _MIN_PRICE = 0.01
@@ -150,7 +151,8 @@ class LeverSeller(BaseAgent):
 
     def _adapt(self, obs: Observation, rivals: list[str], sales: int, neg: float) -> bool:
         """logM += responsiveness·[(sales − target)/target + PSI·rival_sold_out
-        − rumor_reaction·neg], once `reprice_cooldown` wakes have passed. True = reprice."""
+        − rumor_reaction·neg], clamped to LOG_M_BOUNDS, once `reprice_cooldown` wakes have
+        passed. True = reprice."""
         if not self._listed_any:
             return False
         self._since_reprice += 1
@@ -161,6 +163,7 @@ class LeverSeller(BaseAgent):
         rival_out = any(obs.activity[r].sold_out for r in rivals if r in obs.activity)
         self.log_m += lv["responsiveness"] * ((sales - self.restock) / self.restock
                                               + PSI * rival_out - lv["rumor_reaction"] * neg)
+        self.log_m = min(LOG_M_BOUNDS[1], max(LOG_M_BOUNDS[0], self.log_m))
         return True
 
     # ------------------------------------------------------------------ pricing

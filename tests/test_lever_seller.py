@@ -120,7 +120,7 @@ def test_unsold_lowers_price():
         dec = s.act(make_obs(own_units=own, listings=[Listing(0, "s0", p, None)]))
         assert dec.prices[0] < p
         p = dec.prices[0]
-    assert p == pytest.approx(p0 * np.exp(-1.5))
+    assert p == pytest.approx(p0 * 0.25)  # 3 × −0.5 = −1.5, clamped to ln 0.25 (Ruling R13)
 
 
 def test_reprice_cooldown_counts_wakes():
@@ -131,6 +131,23 @@ def test_reprice_cooldown_counts_wakes():
     assert s.act(make_obs(own_units=own, listings=lst)).prices == {}
     assert s.act(make_obs(own_units=own, listings=lst)).prices == {}
     assert s.act(make_obs(own_units=own, listings=lst)).prices[0] < p0
+
+
+def test_adaptation_multiplier_bounded():
+    own = units([12.0])
+    low = make_seller(responsiveness=0.5)
+    low.act(make_obs(own_units=own))
+    for _ in range(50):  # zero sales every wake
+        low.act(make_obs(own_units=own, listings=[Listing(0, "s0", 5.0, None)]))
+    assert np.exp(low.log_m) == pytest.approx(0.25)
+    high = make_seller(responsiveness=0.5)
+    high.act(make_obs(own_units=own))
+    act = {"s0": Activity(4, True), "s1": Activity(3, True), "s2": Activity(3, True)}
+    for _ in range(50):  # sold out, above target, rivals sold out
+        high.act(make_obs(activity=act))
+    assert np.exp(high.log_m) == pytest.approx(4.0)
+    dec = high.act(make_obs(own_units=own, activity=act))
+    assert dec.prices[0] == pytest.approx(min(30.0, 12.0 * 4.0))
 
 
 def test_rival_sold_out_raises_price():
