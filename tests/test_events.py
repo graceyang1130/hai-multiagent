@@ -58,3 +58,12 @@ def test_enums_and_dataclasses_serialized(tmp_path):
     assert ev["kind"] == "ad"
     assert ev["m"]["kind"] == "gossip"
     assert ev["obs"]["agent_id"] == "b0"
+
+
+def test_mixed_dict_keys_normalized_to_str(tmp_path):
+    p = tmp_path / "e.jsonl"
+    with EventWriter(p) as w:
+        w.write({"type": "wake", "tick": 0, "d": {3: "a", "x": "b", MsgKind.ad: 1, 10: "c"}})
+    ev = next(read_events(p))
+    assert ev["d"] == {"3": "a", "x": "b", "ad": 1, "10": "c"}
+    assert list(ev["d"]) == sorted(ev["d"])

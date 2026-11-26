@@ -8,13 +8,23 @@ from pathlib import Path
 from typing import Iterator
 
 
+def _key(k) -> str:
+    """Dict keys become str (as JSON would), so sort_keys never compares int with str."""
+    if isinstance(k, Enum):
+        k = k.value
+    if isinstance(k, str):
+        return k
+    k = _clean(k)
+    return k if isinstance(k, str) else json.dumps(k)
+
+
 def _clean(x):
     if isinstance(x, Enum):
         return _clean(x.value)
     if dataclasses.is_dataclass(x) and not isinstance(x, type):
         return {f.name: _clean(getattr(x, f.name)) for f in dataclasses.fields(x)}
     if isinstance(x, dict):
-        return {(k.value if isinstance(k, Enum) else k): _clean(v) for k, v in x.items()}
+        return {_key(k): _clean(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
         return [_clean(v) for v in x]
     if isinstance(x, float) and not math.isfinite(x):
