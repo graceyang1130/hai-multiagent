@@ -105,9 +105,14 @@ README.md                 one-line project description
 HAI Final Project Proposal.pdf
 CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
+docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
+docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
 ```
 
 ## Status
 
-- 2026-11-25: Repo set up with source docs and lit. No code yet. Next step: brainstorm
-  the design (resolve RL vs LLM, environment spec), then build the simulator.
+- 2026-11-25: Repo set up with source docs and lit. No code yet.
+- 2026-11-25: Lit review done (`docs/lit-notes.md`). Team chose **simulator first**: a lever-driven
+  testbed (gossip, sabotage, facetious pricing, rumor response, network diffusion); learned
+  agents come later through the same interface. Design doc: `docs/superpowers/specs/2026-11-25-market-simulator-design.md`
+  (5 s ticks, 360 per run, one purchase per buyer per minute, single good). Approved 2026-11-25. Next step: implementation plan.
