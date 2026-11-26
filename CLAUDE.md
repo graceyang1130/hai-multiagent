@@ -119,7 +119,7 @@ Any session should be able to pick up where the last one stopped, using only the
 
 ```
 CLAUDE.md                 this file: purpose, status, conventions
-README.md                 install, single run, sweep, calibration, LLM link, RL env snippet
+README.md                 overview: status, how a run works, navigation, usage, direction, plan to Dec 11
 pyproject.toml            package `hmarket` (pip install -e '.[dev]')
 .gitignore                ignores results/, .llm_cache/, .venv/
 HAI Final Project Proposal.pdf
@@ -168,4 +168,5 @@ tests/                    pytest suite; -m slow = validation scenarios, -m llm =
   - The fix wave changed run outputs: config hashes (now cover `configs/presets.yaml`), RL
     `obs_dim` (481 -> 609 at defaults), LLM cache keys, and event labels/rumor ids. Old run
     directories and caches are not comparable.
-  - **Next step:** settle "Decisions needed before experiments", then run the study sweeps.
+  - **Next step:** settle "Decisions needed before experiments", then run the study sweeps
+    (proposed timeline in `README.md` → "Plan to Dec 11").
