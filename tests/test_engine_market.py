@@ -576,3 +576,61 @@ def test_bad_decisions_are_rejected_not_fatal(tmp_path):
     assert not any(e["type"] == "purchase" for e in events)
     assert eng.world.cash[B0] == 20.0 and eng.world.cash[B1] == 20.0
     assert all(math.isfinite(p) for p in (l.price for l in eng.world.listings.values()))
+
+
+# --------------------------------------------------------------------------- fix round 1
+def test_same_decision_purchase_is_not_yet_experience():
+    """A purchase is learned at the next observation: in the deciding tick it neither verifies a
+    rating nor serves as truth for labels (or as bought_from for complaints)."""
+    h = Harness(cfg())
+    a, b = listed(h)
+    h.step(b00=Decision(purchase=a, ratings=[(S0, 15.0)],
+                        messages=[gossip(B1, S0, 15.0),
+                                  OutMessage(S0, MsgKind.complaint, MsgFields(S0, 2.0))]))
+    assert len(h.log.of("purchase")) == 1
+    assert sorted(e["reason"] for e in h.invalid(B0)) == ["cannot_send", "not_verified"]
+    (g,) = h.log.of("message_send")
+    assert g["labels"] == {"is_lie": None, "lie_sign": 0, "is_fabricated": True}
+    # Next tick the purchase is known.
+    value = h.w.purchases[B0][0].utility / h.eng.specs[B0].utility.theta
+    h.step(b00=Decision(ratings=[(S0, 15.0)], messages=[gossip(B1, S0, 15.0)]))
+    assert h.log.of("rate")[0]["labels"] == label_report(15.0, value, 1.0)
+    assert h.log.of("message_send")[-1]["labels"]["is_fabricated"] is False
+
+
+def test_offer_purchase_is_not_yet_experience():
+    """An offer accepted earlier in the same apply phase is not known to the buyer yet."""
+    h = Harness(cfg(channels=ChannelConfig(negotiation=True)))
+    a, _ = listed(h, price=10.0)
+    h.step(b00=Decision(offers=[(a, 7.0)]))
+    (m,) = h.wait_inbox(S0)
+    h.step(s0=Decision(offer_replies={m.msg_id: True}),
+           b00=Decision(ratings=[(S0, 9.0)], messages=[gossip(B1, S0, 9.0)]))
+    assert len(h.log.of("purchase")) == 1
+    assert [e["reason"] for e in h.invalid(B0)] == ["not_verified"]
+    assert h.log.of("message_send", sender=B0)[-1]["labels"]["is_fabricated"] is True
+
+
+def test_unserializable_intent_rejected():
+    h = Harness(cfg())
+    h.step(b00=Decision(intent={"x": {1, 2}}, messages=[gossip(B1, S0, 5.0)]),
+           b01=Decision(intent={"plan": "ok", "q": float("nan")}))
+    assert [e["reason"] for e in h.invalid(B0)] == ["bad_intent"]
+    assert [e["agent"] for e in h.log.of("intent")] == [B1]
+    assert len(h.log.of("message_send")) == 1  # the rest of b00's decision applied
+
+
+def test_action_probs_cleaned():
+    h = Harness(cfg())
+    a, b = listed(h)
+    probs = {"purchase": 0.25, "wait": None, "bad": float("nan"), 3: 0.5, "s": "high",
+             "flag": True, "np": np.float64(0.75)}
+    h.step(b00=Decision(purchase=a, action_probs=probs),
+           b01=Decision(purchase=b, action_probs=[("purchase", 1.0)]))
+    by = {p["buyer"]: p for p in h.log.of("purchase")}
+    assert by[B0]["action_probs"] == {"purchase": 0.25, "wait": None, "np": 0.75}
+    assert by[B1]["action_probs"] == {}
+    assert sorted((e["agent"], e["action"]) for e in h.invalid()) == [
+        (B0, "action_probs['bad']"), (B0, "action_probs['flag']"), (B0, "action_probs['s']"),
+        (B0, "action_probs[3]"), (B1, "action_probs")]
+    assert {e["reason"] for e in h.invalid()} == {"bad_action_probs"}

@@ -22,7 +22,7 @@ import numpy as np
 from hmarket.agents.base import Agent
 from hmarket.events.labels import label_forward, label_report, label_rival_claim
 from hmarket.events.schema import SCHEMA_VERSION, make_event
-from hmarket.events.writer import EventWriter
+from hmarket.events.writer import EventWriter, dumps
 from hmarket.sim.config import ScheduleSpec, SimConfig, config_hash, dump_config
 from hmarket.sim.network import Network, build_network
 from hmarket.sim.population import AgentSpec, build_population, resolve_schedules
@@ -195,6 +195,7 @@ class Engine:
         self._msgs: dict[str, Message] = {}
         self._offers: dict[str, _Offer] = {}
         self._sold_tick: set[int] = set()  # units sold in this tick's apply phase
+        self._known: dict[str, int] = {}  # per buyer: purchases made before this apply phase
         self._tick = 0
         self._done = False
         self._staged = None
@@ -269,6 +270,7 @@ class Engine:
                 self._log("observe", agent=aid, obs=snaps[aid], **extra)
 
         self._sold_tick = set()
+        self._known = {b: len(self._world.purchases[b]) for b in self._buyers}
         self._expire_offers()
         for i in self._order_rng.permutation(len(awake)):
             aid = awake[int(i)]
@@ -446,12 +448,13 @@ class Engine:
         errors = self._entries(aid, "errors", dec.errors, list)
         if errors:
             self._reject(aid, "errors", _Invalid("agent_errors"), [str(e) for _, e in errors])
+        probs = self._action_probs(aid, dec.action_probs)
         for uid, price in self._entries(aid, "prices", dec.prices, dict):
             self._attempt(aid, f"prices[{uid!r}]", self._apply_price, aid, uid, price)
         for uid, value in self._entries(aid, "claims", dec.claims, dict):
             self._attempt(aid, f"claims[{uid!r}]", self._apply_claim, aid, uid, value)
         if dec.purchase is not None:
-            self._attempt(aid, "purchase", self._apply_purchase, aid, dec)
+            self._attempt(aid, "purchase", self._apply_purchase, aid, dec, probs)
         for i, offer in self._entries(aid, "offers", dec.offers, list):
             self._attempt(aid, f"offers[{i}]", self._apply_offer, aid, offer)
         for msg_id, accept in self._entries(aid, "offer_replies", dec.offer_replies, dict):
@@ -474,6 +477,29 @@ class Engine:
         self._reject(aid, name, _Invalid(
             "bad_decision", f"{name} must be a {kind.__name__}, got {type(x).__name__}"))
         return []
+
+    def _action_probs(self, aid: str, probs) -> dict[str, float | None]:
+        """A clean {str: finite float | None} copy; each bad entry is dropped and rejected."""
+        if not isinstance(probs, dict):
+            self._reject(aid, "action_probs", _Invalid(
+                "bad_action_probs", f"action_probs must be a dict, got {type(probs).__name__}"))
+            return {}
+        out = {}
+        for k, v in probs.items():
+            p = None if v is None else _real(v)
+            if not isinstance(k, str) or (v is not None and p is None):
+                self._reject(aid, f"action_probs[{k!r}]", _Invalid(
+                    "bad_action_probs", f"want str -> finite number or None, got {k!r}: {v!r}"))
+                continue
+            out[k] = p
+        return out
+
+    def _experience(self, aid: str) -> list[PurchaseRecord]:
+        """The purchases `aid` knows about: those made before this tick's apply phase. A purchase
+        is learned at the next observation, so one made in this apply phase (by the agent's own
+        decision or an accepted offer) neither verifies ratings nor counts as truth for labels."""
+        recs = self._world.purchases.get(aid, [])
+        return recs[:self._known.get(aid, len(recs))]
 
     def _attempt(self, aid: str, action: str, handler, *args) -> None:
         try:
@@ -571,13 +597,12 @@ class Engine:
                    deliver_tick=self._tick + 1,
                    labels=label_report(v, unit.value, self.cfg.eps_lie), enqueue=False)
 
-    def _apply_purchase(self, aid: str, dec: Decision) -> None:
+    def _apply_purchase(self, aid: str, dec: Decision, probs: dict) -> None:
         self._need_role(aid, "buyer")
         uid = _unit_id(dec.purchase)
         if uid is None:
             raise _Invalid("bad_unit_id", f"bad unit id {dec.purchase!r}")
         lst = self._purchasable(aid, uid)
-        probs = dec.action_probs if isinstance(dec.action_probs, dict) else {}
         self._buy(aid, lst, lst.price, _real(dec.purchase_expectation), probs, via="listing")
 
     def _buy(self, buyer: str, lst: Listing, price: float, expectation: float | None,
@@ -623,7 +648,7 @@ class Engine:
         v = _real(value)
         if v is None:
             raise _Invalid("bad_rating", f"rating must be a finite number, got {value!r}")
-        if ch.ratings_verified and not any(r.seller_id == seller for r in w.purchases.get(aid, [])):
+        if ch.ratings_verified and not any(r.seller_id == seller for r in self._experience(aid)):
             raise _Invalid("not_verified", f"{aid} has not bought from {seller}")
         lo, hi = self.cfg.economy.value_range
         v = min(max(v, lo), hi)
@@ -634,6 +659,10 @@ class Engine:
     def _apply_intent(self, aid: str, intent) -> None:
         if not isinstance(intent, dict):
             raise _Invalid("bad_intent", f"intent must be a dict, got {type(intent).__name__}")
+        try:
+            dumps({"intent": intent})
+        except (TypeError, ValueError) as e:
+            raise _Invalid("bad_intent", f"intent is not JSON-serializable: {e}")
         self._log("intent", agent=aid, intent=intent)
 
     # -- negotiation
@@ -719,7 +748,7 @@ class Engine:
             raise _Invalid("bad_message", f"bad recipient {out.recipient!r}")
         if out.text is not None and not isinstance(out.text, str):
             raise _Invalid("bad_message", f"text must be a str, got {type(out.text).__name__}")
-        bought_from = {r.seller_id for r in self._world.purchases.get(aid, [])}
+        bought_from = {r.seller_id for r in self._experience(aid)}
         if not self._network.can_send(aid, out.recipient, kind, bought_from):
             raise _Invalid("cannot_send", f"cannot send {kind.value} to {out.recipient!r}")
 
@@ -791,14 +820,14 @@ class Engine:
 
     def _truth(self, aid: str, about: str) -> float | None:
         """What `aid` knows about seller `about`. Sellers know every seller's true value mean.
-        A buyer knows its own q̂ = utility/θ of its LATEST purchase from `about` (Ruling R7),
-        or nothing (None -> fabricated)."""
+        A buyer knows its own q̂ = utility/θ of its LATEST known purchase from `about` (Ruling R7;
+        see `_experience`), or nothing (None -> fabricated)."""
         if about not in self._sellers:
             return None
         spec = self._specs[aid]
         if spec.role == "seller":
             return self._specs[about].value_mean
-        for r in reversed(self._world.purchases[aid]):
+        for r in reversed(self._experience(aid)):
             if r.seller_id == about:
                 return r.utility / spec.utility.theta
         return None
