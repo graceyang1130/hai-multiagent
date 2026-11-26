@@ -1,0 +1,12 @@
+# Example LHS sweep: python -m hmarket.sweeps.run --base configs/base.yaml \
+#   --sweep configs/sweeps/example.yaml --out results/example [--workers N]
+name: example
+n_points: 12
+seeds_per_point: 2
+sweep_seed: 0
+factors:
+  network.type: [complete, watts_strogatz, barabasi_albert]  # categorical
+  sellers.levers.sabotage_rate: [0, 1]                       # continuous range
+  channels.gossip_enabled: [true, false]                     # categorical
+heldout:
+  - network.type: barabasi_albert
