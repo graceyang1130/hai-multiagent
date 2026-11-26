@@ -107,6 +107,7 @@ CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
+docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan
 ```
 
 ## Status
@@ -115,4 +116,4 @@ docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design 
 - 2026-11-25: Lit review done (`docs/lit-notes.md`). Team chose **simulator first**: a lever-driven
   testbed (gossip, sabotage, facetious pricing, rumor response, network diffusion); learned
   agents come later through the same interface. Design doc: `docs/superpowers/specs/2026-11-25-market-simulator-design.md`
-  (5 s ticks, 360 per run, one purchase per buyer per minute, single good). Approved 2026-11-25. Next step: implementation plan.
+  (5 s ticks, 360 per run, one purchase per buyer per minute, single good). Approved 2026-11-25. Plan written (`docs/superpowers/plans/2026-11-25-market-simulator.md`); next step: team review of plan, then build.
