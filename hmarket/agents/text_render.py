@@ -107,13 +107,16 @@ class LLMRenderer:
     """One casual sentence from the LLM that conveys `msg.fields` (switch render_text_with_llm).
 
     The content stays controlled: the prompt states the fields, the LLM only words them. On a
-    client error or an empty reply the `fallback` renderer is used (and only then is `rng` drawn)."""
+    client error, an empty reply, or a listing's claim record (recipient "*", which nobody reads as
+a message) the `fallback` renderer is used, and only then is `rng` drawn."""
 
     def __init__(self, client, fallback: Renderer):
         self.client = client
         self.fallback = fallback
 
     def render(self, msg: OutMessage, sender_role: str, rng) -> str:
+        if msg.recipient == "*":  # a listing's claim record, never delivered (Ruling R21)
+            return self.fallback.render(msg, sender_role, rng)
         f = msg.fields
         unit = f", for unit {f.unit_id}" if f.unit_id is not None else ""
         prompt = [

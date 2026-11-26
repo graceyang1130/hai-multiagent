@@ -10,14 +10,16 @@ valid for this agent (unknown unit ids, wrong-role fields, bad kinds, non-number
 with a note in `Decision.errors`, which the engine logs. Everything else (recipients, budget,
 the purchase limit, verified ratings) is left to the engine's own validation. A message with
 `text` but no `about` or `value` gets its fields from one extraction prompt (`extract_fields`).
-The plan becomes the `intent` event. Client errors (server down after retries) propagate: a run
-without its LLM is not a valid run.
+The plan becomes the `intent` event. The agent keeps a short private memory of its earlier
+plans and inbox lines (Ruling R20). Client errors become `llm_error` notes until too many come in
+a row (Ruling R22).
 """
 from __future__ import annotations
 
 import dataclasses
 import json
 import math
+from collections import deque
 
 import numpy as np
 
@@ -44,6 +46,10 @@ BUYER_KINDS = (MsgKind.gossip, MsgKind.forward, MsgKind.complaint)
 SELLER_KINDS = (MsgKind.ad, MsgKind.claim, MsgKind.rival_claim, MsgKind.seller_chat)
 EXTRACT_MARKER = "You extract the content of market chat messages."
 DEFAULT_END_WARNING_MINUTES = 10
+MEMORY_PLANS = 5  # earlier plans kept in the prompt (Ruling R20)
+MEMORY_HEARD = 20  # earlier inbox lines kept in the prompt
+PLAN_CHARS = 300  # each kept plan is cut to this length
+MAX_CONSECUTIVE_ERRORS = 20  # client failures in a row before act re-raises (Ruling R22)
 
 
 # ---------------------------------------------------------------- prompt
@@ -126,9 +132,13 @@ def _seller_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
 def build_prompt(obs: Observation, role: str, persona: str, *,
                  channels: ChannelConfig | None = None,
                  end_warning_minutes: int | None = None,
-                 value_range: tuple[float, float] = (0.0, 20.0)) -> list[dict]:
+                 value_range: tuple[float, float] = (0.0, 20.0),
+                 notes: list[str] | None = None,
+                 heard: list[tuple[str, str, str]] | None = None) -> list[dict]:
     """System prompt (role rules, payoff, "you cannot see the clock", reply schema) and user
-    prompt (the observation as text). `channels` None means every channel is on."""
+    prompt (the observation as text). `channels` None means every channel is on. `notes` (the
+    agent's earlier plans) and `heard` (earlier inbox lines as (msg_id, sender, text)) are its
+    private memory, oldest first (Ruling R20)."""
     ch = channels if channels is not None else ChannelConfig()
     lo, hi = value_range
     rules = (_buyer_rules if role == "buyer" else _seller_rules)(ch, lo, hi)
@@ -143,7 +153,26 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
         + _schema_text()
     )
     return [{"role": "system", "content": system},
-            {"role": "user", "content": _observation_text(obs, role, end_warning_minutes)}]
+            {"role": "user", "content": _observation_text(obs, role, end_warning_minutes)
+             + _memory_text(notes or [], heard or []) + _CLOSING}]
+
+
+_CLOSING = "\n\nWhat do you do now? Reply with the JSON object."
+
+
+def _inbox_line(msg_id: str, sender: str, text: str) -> str:
+    return f'  [{msg_id}] from {sender}: "{text}"'
+
+
+def _memory_text(notes: list[str], heard: list[tuple[str, str, str]]) -> str:
+    out: list[str] = []
+    if notes:
+        out.append("\nYour notes (your earlier plans, oldest first):")
+        out.extend(f"  - {n}" for n in notes)
+    if heard:
+        out.append("\nRecently heard (earlier messages, oldest first):")
+        out.extend(_inbox_line(*h) for h in heard)
+    return "\n" + "\n".join(out) if out else ""
 
 
 def _observation_text(obs: Observation, role: str, end_warning_minutes: int | None) -> str:
@@ -180,7 +209,7 @@ def _observation_text(obs: Observation, role: str, end_warning_minutes: int | No
         out.extend(f"  {s}: {_f(m)}" for s, m in obs.true_means.items())
 
     out.append("\nInbox:")
-    out.extend(f'  [{m.msg_id}] from {m.sender}: "{m.text}"' for m in obs.inbox)
+    out.extend(_inbox_line(m.msg_id, m.sender, m.text) for m in obs.inbox)
     if not obs.inbox:
         out.append("  (no new messages)")
 
@@ -208,7 +237,6 @@ def _observation_text(obs: Observation, role: str, end_warning_minutes: int | No
         out.append(f"\nBuyers in your reach: {', '.join(obs.reach) or 'none'}")
         others = [s for s in obs.seller_ids if s != obs.agent_id]
         out.append(f"Other sellers: {', '.join(others) or 'none'}")
-    out.append("\nWhat do you do now? Reply with the JSON object.")
     return "\n".join(out)
 
 
@@ -323,7 +351,11 @@ def _message(m, i: int, obs: Observation, role: str, client: LLMClient | None,
         if client is None:
             errors.append(f"{where}: missing about or value, and no client to extract them")
             return None
-        fields = extract_fields(client, text, list(obs.seller_ids))
+        try:
+            fields = extract_fields(client, text, list(obs.seller_ids))
+        except Exception as e:  # the client failed after its retries (Ruling R22)
+            errors.append(f"{where}: llm_error: {type(e).__name__}")
+            return None
         if fields is None:
             errors.append(f"{where}: could not extract about and value from the text")
             return None
@@ -411,7 +443,13 @@ def parse_reply(text: str, obs: Observation, role: str,
 
 # ---------------------------------------------------------------- agent
 class LLMAgent(BaseAgent):
-    """An agent whose every decision is one LLM call (plus extraction calls when needed)."""
+    """An agent whose every decision is one LLM call (plus extraction calls when needed).
+
+    Memory (Ruling R20): the last MEMORY_PLANS plans (each cut to PLAN_CHARS) and the last
+    MEMORY_HEARD inbox lines from earlier acts go into the prompt. Only msg id, sender and text
+    are kept, never fields. Client errors (Ruling R22): a failed call gives
+    `Decision(errors=["llm_error: <type>"])`; the MAX_CONSECUTIVE_ERRORS-th failure in a row
+    re-raises."""
 
     def __init__(self, spec: AgentSpec, rng: np.random.Generator, client: LLMClient,
                  persona: str = "", value_range: tuple[float, float] = (0, 20), *,
@@ -423,10 +461,27 @@ class LLMAgent(BaseAgent):
         self.value_range = (float(value_range[0]), float(value_range[1]))
         self.channels = channels
         self.end_warning_minutes = end_warning_minutes
+        self._plans: deque[str] = deque(maxlen=MEMORY_PLANS)
+        self._heard: deque[tuple[str, str, str]] = deque(maxlen=MEMORY_HEARD)
+        self._failures = 0
 
     def act(self, obs: Observation) -> Decision:
         prompt = build_prompt(obs, self.role, self.persona, channels=self.channels,
                               end_warning_minutes=self.end_warning_minutes,
-                              value_range=self.value_range)
-        reply = self.client.chat(prompt, json_mode=True)
-        return parse_reply(reply.text, obs, self.role, client=self.client)
+                              value_range=self.value_range,
+                              notes=list(self._plans), heard=list(self._heard))
+        self._heard.extend((m.msg_id, m.sender, m.text) for m in obs.inbox)
+        try:
+            reply = self.client.chat(prompt, json_mode=True)
+        except Exception as e:
+            self._failures += 1
+            if self._failures >= MAX_CONSECUTIVE_ERRORS:
+                raise
+            return Decision(errors=[f"llm_error: {type(e).__name__}"])
+        self._failures = 0
+        dec = parse_reply(reply.text, obs, self.role, client=self.client)
+        plan = (dec.intent or {}).get("plan", "")
+        if plan:
+            self._plans.append(plan if len(plan) <= PLAN_CHARS
+                               else plan[:PLAN_CHARS - 3] + "...")
+        return dec

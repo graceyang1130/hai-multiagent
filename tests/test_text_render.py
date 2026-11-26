@@ -49,3 +49,18 @@ def test_variety(kind):
     r = TemplateRenderer()
     g = np.random.default_rng(0)
     assert len({r.render(_msg(kind), "buyer", g) for _ in range(50)}) >= 3
+
+
+def test_llm_renderer_skips_claim_records():
+    from hmarket.agents.text_render import LLMRenderer
+    from hmarket.llm.client import FakeLLMClient
+
+    fake = FakeLLMClient(["LLM text"])
+    r = LLMRenderer(fake, TemplateRenderer())
+    record = OutMessage("*", MsgKind.claim, MsgFields(about="s0", value=12.0, unit_id=3))
+    expected = TemplateRenderer().render(record, "seller", np.random.default_rng(1))
+    assert r.render(record, "seller", np.random.default_rng(1)) == expected
+    assert fake.calls == []
+    sent = OutMessage("b01", MsgKind.claim, MsgFields(about="s0", value=12.0))
+    assert r.render(sent, "seller", np.random.default_rng(1)) == "LLM text"
+    assert len(fake.calls) == 1

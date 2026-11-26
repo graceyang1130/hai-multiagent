@@ -362,9 +362,104 @@ def test_run_with_llm_agents_writes_usage(tmp_path, monkeypatch):
     run2 = run_simulation(cfg2, tmp_path / "b")
     assert built == [cfg2.llm]
     sends = [e for e in _read(run2) if e["type"] == "message_send"]
-    assert sends and all(e["text"] == "LLM says s0 is fine." for e in sends)
-    assert json.loads((run2 / "llm_usage.json").read_text())["calls"] == len(sends)
+    delivered = [e for e in sends if e["recipient"] != "*"]
+    records = [e for e in sends if e["recipient"] == "*"]  # listing claims: template (R21)
+    assert delivered and all(e["text"] == "LLM says s0 is fine." for e in delivered)
+    assert records and all(e["text"] != "LLM says s0 is fine." for e in records)
+    assert json.loads((run2 / "llm_usage.json").read_text())["calls"] == len(delivered)
 
     # Lever-only runs with template text build no client and write no usage file.
     run3 = run_simulation(_small_cfg(), tmp_path / "c")
     assert len(built) == 1 and not (run3 / "llm_usage.json").exists()
+
+
+# ---------------------------------------------------------------- memory (R20), errors (R22)
+def _agent(client):
+    return LLMAgent(AgentSpec("b00", "buyer", "llm", {"activity": 1.0}, None),
+                    np.random.default_rng(0), client)
+
+
+def test_memory_carries_across_acts():
+    client = FakeLLMClient(['{"plan": "plan A: watch s1"}', '{"plan": "plan B"}'])
+    agent = _agent(client)
+    agent.act(buyer_obs())
+    first = _user(client.calls[0][0])
+    assert "Your notes" not in first and "Recently heard" not in first
+    agent.act(buyer_obs(inbox=[]))
+    second = _user(client.calls[1][0])
+    assert "Your notes" in second and "plan A: watch s1" in second
+    assert "Recently heard" in second
+    assert '[m7] from b01: "s1 is great, trust me"' in second
+    assert "3.7" not in second and "sentiment" not in second.lower()
+    assert "tick" not in second.lower()
+
+
+def test_memory_caps():
+    long_plan = "x" * 1000
+    client = FakeLLMClient([json.dumps({"plan": f"plan-{i:02d}"}) for i in range(9)]
+                           + [json.dumps({"plan": long_plan}), '{"plan": "last"}'])
+    agent = _agent(client)
+    for i in range(9):  # 3 new messages per act: m0 .. m26
+        inbox = [_msg(f"m{3 * i + j}", "b01", "s0", 1.0, f"note {3 * i + j}") for j in range(3)]
+        agent.act(buyer_obs(inbox=inbox))
+    agent.act(buyer_obs(inbox=[]))
+    user = _user(client.calls[9][0])
+    assert "plan-03" not in user
+    assert [f"plan-{i:02d}" in user for i in range(4, 9)] == [True] * 5
+    assert user.index("plan-04") < user.index("plan-08")  # oldest first
+    assert "[m6]" not in user and "[m7]" in user and "[m26]" in user
+    assert user.index("[m7]") < user.index("[m26]")
+    agent.act(buyer_obs(inbox=[]))
+    user = _user(client.calls[10][0])
+    assert "x" * 297 + "..." in user and "x" * 298 not in user
+
+
+def _flaky(fail_first: int):
+    n = {"calls": 0}
+
+    def responses(messages):
+        n["calls"] += 1
+        if n["calls"] <= fail_first:
+            raise RuntimeError("server down")
+        return '{"plan": "ok"}'
+
+    return responses
+
+
+def test_llm_error_then_success_run_continues(tmp_path):
+    cfg = _small_cfg(buyers=BuyerPopulation(n=6, levers=dict(ALWAYS), llm_ids=["b00"]))
+    run_dir = run_simulation(cfg, tmp_path, llm_client=FakeLLMClient(_flaky(1)))
+    events = _read(run_dir)
+    assert events[-1]["type"] == "run_end"
+    errs = [e for e in events if e["type"] == "invalid_decision" and e["agent"] == "b00"]
+    assert [e["errors"] for e in errs] == [["llm_error: RuntimeError"]]
+    assert sum(e["type"] == "intent" and e["agent"] == "b00" for e in events) == 23
+
+
+def test_llm_error_reraises_after_20_consecutive():
+    agent = _agent(FakeLLMClient(_flaky(10**9)))
+    for _ in range(19):
+        assert agent.act(buyer_obs()).errors == ["llm_error: RuntimeError"]
+    with pytest.raises(RuntimeError, match="server down"):
+        agent.act(buyer_obs())
+
+    # A success resets the count.
+    seq = iter([True] * 19 + [False] + [True] * 19)
+
+    def responses(messages):
+        if next(seq):
+            raise RuntimeError("server down")
+        return "{}"
+
+    agent = _agent(FakeLLMClient(responses))
+    for _ in range(39):
+        agent.act(buyer_obs())
+
+    # An extraction call that fails drops only that message.
+    def extract_fails(messages):
+        if EXTRACT_MARKER in messages[0]["content"]:
+            raise RuntimeError("server down")
+        return json.dumps({"messages": [{"to": "b01", "kind": "gossip", "text": "s0 meh"}]})
+
+    dec = _agent(FakeLLMClient(extract_fails)).act(buyer_obs())
+    assert dec.messages == [] and dec.errors == ["messages[0]: llm_error: RuntimeError"]
