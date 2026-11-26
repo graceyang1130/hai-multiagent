@@ -1,0 +1,82 @@
+# Build decisions (rulings)
+
+These are the decisions made during the simulator build (2026-11-25/26) where the plan was silent,
+conflicted with itself, or was overridden by the spec. Each entry gives the decision and what it
+costs if it turns out to be wrong. The spec (`docs/superpowers/specs/2026-11-25-market-simulator-design.md`)
+remains the authority.
+
+## Engine and data
+- **R1.** Fixed and preset lever values are not clamped to LEVER_RANGES. The ranges only scale
+  beta/uniform draws. *Cost:* a mistyped extreme value isn't clamped (unknown lever keys are now
+  rejected).
+- **R2.** A fallback text renderer existed until templates arrived (superseded by `TemplateRenderer`).
+- **R4.** `UTILITY_RANGES` lives in `population.py` (θ ∈ [0.8, 1.2] etc.).
+- **R6.** Agents' inbox copies have `tick_sent = deliver_tick = -1`, and the log keeps the true
+  ticks. Later, origin, hop and parent_msg were redacted too. *Cost:* agents get no message timing.
+- **R7.** The truth for a buyer report's label is the sender's own q̂ = utility/θ from its latest
+  purchase from that seller, so honesty is judged against the sender's belief. `is_lie_mean` was
+  added for multi-purchase summaries. *Cost:* lie labels measure honesty relative to the sender's
+  belief, not to the product's true quality.
+- **R8.** θ̄ is the mean θ of the run's buyers. It is used for gap_true and the seller price anchor.
+- **R9 / R27.** Non-serializable intents, bad action_probs, and RL actions that are arrays or NaN
+  are rejected or sanitized, never crash the run.
+- **R14.** It is enough for a decision's intent to cover every planned report, including listing
+  claims. The engine's order of sub-actions is unchanged.
+- **R28.** Each observe event carries the decision's action_probs. The dataset's `action_prob` is
+  the product of those, which covers the purchase-or-wait choice.
+- **R29.** Rewards earned before an agent's first wake go into its first row. Agents that never
+  wake appear in `df.attrs["unattributed_rewards"]`.
+
+## Lever agents
+- **R10 / R12.** Herding and price-signal updates happen once per observed minute and once per
+  seller. *Cost:* the herding effect is weaker.
+- **R11.** Lever agents receive the ChannelConfig (the market's rules are public) and skip
+  disabled channels.
+- **Forward noise.** The truthfulness noise is a standard deviation.
+- **R13.** The seller price multiplier is clamped to [0.25, 4] times the anchor.
+- **R16–R18.** Purchase expectation depends on price through the buyer's fitted price→q̂ line.
+  The line is used only once the buyer's past prices span at least 1.0, its prediction is clipped
+  to the value range, and the final expectation is also clipped to the range.
+
+## Validation
+- **R15.** The default supply saturates demand, so the reputation trade-share test uses an
+  adjusted scenario (stock 10, restock 5). A price-premium test covers the default supply.
+
+## LLM agents
+- **R19.** No Ollama or vLLM was installed and no model was downloaded during the build. Live
+  tests are skipped (`HMARKET_LLM_LIVE=1`).
+- **R20 / R23.** LLM agents keep a private memory of their last 5 plans and the last 20 messages
+  they heard, and they can forward remembered messages. *Cost:* longer prompts.
+- **R21.** Claim records that are never delivered use template text, so they cost no LLM calls.
+- **R22.** A client failure after retries becomes an `llm_error` on that turn. The run stops
+  after 20 consecutive failures.
+
+## RL environment
+- **R3.** `encode_observation(..., awake=)` takes an awake flag. Sleeping agents get a placeholder
+  observation.
+- **R24.** The per-listing slot holds the seller's listed units divided by stock. The original
+  sold_out feature was always 0.
+- **R25.** Continuous actions are clipped to their declared ranges, and NaN means "none".
+- **R26.** This overrides the layout the plan pinned. Listing rows have an `is_own` flag, and
+  sellers get an own-state block (cost, listed count, sales, and their own unit slots). Buyers
+  get zeros there. A later fix added seller identity features to buyer rows.
+
+## Process
+- **R5.** Commit trailers name the model that wrote each commit.
+- **Task 17.** The first commit has no record of a failing test run. This is parked, since it
+  can't be fixed after the fact.
+
+## Deliberately not fixed: team decisions (R30)
+These are listed in CLAUDE.md under "Decisions needed before experiments":
+- money valuation: lever buyers choose as if money is linear, but rewards use CARA with a = 0.01;
+- the default flood of seller ads and sabotage;
+- demand saturation;
+- randomizing the run length so learned agents can't learn the hidden end;
+- installing and pinning the Qwen model.
+
+## Parked minor issues (final review)
+- `sweeps.calibrate` has no `--overwrite` flag. Use a fresh `--out` to rerun.
+- Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.
+- The RL own-q̂ feature isn't clamped under η > 0. This only affects scaling.
+- LLM message values aren't clipped while their truth is clamped. This is intentional, since the
+  scale is 0–20.

@@ -127,6 +127,7 @@ CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
 docs/llm-setup.md         Qwen via Ollama (laptop) / vLLM (GPU), model pinning, ping check
+docs/decisions.md         build rulings (R1–R30) + parked issues: what was decided, cost if wrong
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
 docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
 hmarket/                  the simulator package
