@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "hmarket"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "networkx", "pyyaml", "pandas", "pyarrow"]
+dependencies = ["numpy", "scipy", "networkx", "pyyaml", "pandas", "pyarrow", "openai"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
