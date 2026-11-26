@@ -50,8 +50,8 @@ def test_encode_shapes_and_mask():
     x = encode_observation(obs, n_sellers=2)
     assert x.dtype == np.float32 and x.shape == (obs_dim(L, I),) == (5 + 8 * L + 11 * I,)
     np.testing.assert_allclose(x[:5], [0.8, 0, 1, 0, 1])
-    np.testing.assert_allclose(x[5:12], [12 / 20, 16 / 20, 1, 14 / 20, 5 / 10, 2 / 5, 0])
-    np.testing.assert_allclose(x[12:19], [8 / 20, 0, 0, 0, 0, 0, 0])
+    np.testing.assert_allclose(x[5:12], [12 / 20, 16 / 20, 1, 14 / 20, 5 / 10, 2 / 5, 1 / 3])
+    np.testing.assert_allclose(x[12:19], [8 / 20, 0, 0, 0, 0, 0, 2 / 3])
     assert not x[5 + 7 * 3:5 + 7 * L].any()  # unused listing rows are zero
     inbox = x[5 + 7 * L:MASK].reshape(I, 11)
     kinds = list(MsgKind)
@@ -75,6 +75,18 @@ def test_encode_shapes_and_mask():
                                np.array([16, 17, 18, 19]) / 20)
     with pytest.raises(ValueError):
         encode_observation(obs, n_sellers=5)
+
+
+def test_encode_seller_listed_share():
+    """Ruling R24: the last listing feature is the listing's seller's listed units / stock."""
+    obs = buyer_obs()  # s1 lists 2 units (4 and 7), s0 lists 1
+    rows = encode_observation(obs, n_sellers=2, stock=3)[5:5 + 7 * L].reshape(L, 7)
+    np.testing.assert_allclose(rows[[1, 2], 6], [2 / 3, 2 / 3])
+    np.testing.assert_allclose(rows[0, 6], 1 / 3)
+    # Counted over all listings, not only the encoded rows.
+    assert encode_observation(obs, max_listings=2, n_sellers=2, stock=3)[5 + 7 + 6] == \
+        pytest.approx(2 / 3)
+    assert encode_observation(obs, n_sellers=2, stock=4)[5 + 7 + 6] == pytest.approx(2 / 4)
 
 
 # ---------------------------------------------------------------------------- decoding

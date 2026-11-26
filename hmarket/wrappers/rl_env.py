@@ -7,7 +7,7 @@ agent.
 Observation (float32, `obs_dim(max_listings, max_inbox)` long), pinned layout:
   [0:5]                   cash/endowment, bought_this_minute, new_minute, end_warning, awake
   max_listings x 7        price/20, claim/20, has_claim, board_mean/20, board_count/10,
-                          seller sales_last_minute/5, seller sold_out
+                          seller sales_last_minute/5, seller listed units/stock (Ruling R24)
   max_inbox x (9 + 2)     kind one-hot (MsgKind order), value/20, about == a listed seller
   max_listings            listing mask (1 = row holds a listing)
 Listings are taken in observation order (by unit id), the first `max_listings`; the inbox keeps
@@ -44,17 +44,25 @@ def obs_dim(max_listings: int = 32, max_inbox: int = 16) -> int:
 
 def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int = 16,
                        n_sellers: int | None = None, awake: bool = True,
-                       endowment: float = 100.0) -> np.ndarray:
+                       endowment: float = 100.0, stock: int = 3) -> np.ndarray:
     """The fixed-size float32 vector for `obs` (layout in the module docstring).
 
     The pinned layout has no per-seller block, so `n_sellers` only checks that the observation
-    lists that many sellers (placeholders list none)."""
+    lists that many sellers (placeholders list none).
+
+    The last listing feature (pinned as "seller sold_out") is repurposed by Ruling R24: a seller
+    with a listing is never sold out, so the slot holds the listing's seller's number of listed
+    units in `obs.listings` (all of them, not only the encoded rows) divided by `stock`
+    (cfg.economy.stock)."""
     if n_sellers is not None and obs.seller_ids and len(obs.seller_ids) != n_sellers:
         raise ValueError(f"observation lists {len(obs.seller_ids)} sellers, expected {n_sellers}")
     x = np.zeros(obs_dim(max_listings, max_inbox), np.float32)
     x[:5] = (obs.cash / endowment if endowment else obs.cash, obs.bought_this_minute,
              obs.new_minute, obs.end_warning, awake)
 
+    n_listed: dict[str, int] = {}
+    for lst in obs.listings:
+        n_listed[lst.seller_id] = n_listed.get(lst.seller_id, 0) + 1
     listings = obs.listings[:max_listings]
     rows = x[5:5 + max_listings * _LISTING_FEATURES].reshape(max_listings, _LISTING_FEATURES)
     for row, lst in zip(rows, listings):
@@ -66,7 +74,7 @@ def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int 
             (b.mean if b is not None and b.mean is not None else 0.0) / 20,
             (b.count if b is not None else 0) / 10,
             (a.sales_last_minute if a is not None else 0) / 5,
-            a is not None and a.sold_out,
+            n_listed[lst.seller_id] / stock if stock else 0.0,
         )
 
     start = 5 + max_listings * _LISTING_FEATURES
@@ -258,7 +266,8 @@ class MarketParallelEnv(ParallelEnv):
                                   board={}, activity={}, purchases=[], bought_this_minute=False)
             out[a] = encode_observation(obs, self.max_listings, self.max_inbox,
                                         n_sellers=self.cfg.sellers.n, awake=a in self._obs,
-                                        endowment=self.cfg.economy.endowment)
+                                        endowment=self.cfg.economy.endowment,
+                                        stock=self.cfg.economy.stock)
         return out
 
     def _infos(self) -> dict[str, dict]:
