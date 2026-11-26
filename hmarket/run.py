@@ -17,31 +17,48 @@ from pathlib import Path
 
 import yaml
 
+from hmarket.agents.text_render import LLMRenderer, TemplateRenderer
 from hmarket.events.writer import EventWriter
+from hmarket.llm.client import OpenAICompatClient
 from hmarket.sim.config import SimConfig, config_hash, dump_config, load_config
 from hmarket.sim.engine import AgentFactory, Engine
 
 
+def _uses_llm(cfg: SimConfig) -> bool:
+    """True when any agent is an LLM agent or message text is rendered by the LLM."""
+    pops = (cfg.buyers, cfg.sellers)
+    return (cfg.channels.render_text_with_llm
+            or any(p.kind == "llm" or p.llm_ids for p in pops))
+
+
 def run_simulation(cfg: SimConfig, out_dir: Path, agent_factory: AgentFactory | None = None,
                    llm_client=None) -> Path:
+    """Run one simulation. When the config uses an LLM and no `llm_client` is given, an
+    OpenAICompatClient is built from `cfg.llm`. With `channels.render_text_with_llm` on, message
+    text is rendered by LLMRenderer (template fallback)."""
     run_dir = Path(out_dir) / f"{config_hash(cfg)}-s{cfg.seed}"
     run_dir.mkdir(parents=True, exist_ok=True)
     with open(run_dir / "config.yaml", "w") as f:
         yaml.safe_dump(dump_config(cfg), f, sort_keys=False)
     (run_dir / "seed.txt").write_text(f"{cfg.seed}\n")
 
+    if llm_client is None and _uses_llm(cfg):
+        llm_client = OpenAICompatClient(cfg.llm)
+    renderer = (LLMRenderer(llm_client, TemplateRenderer())
+                if cfg.channels.render_text_with_llm else None)
+
     start = time.perf_counter()
     with EventWriter(run_dir / "events.jsonl") as writer:
-        result = Engine(cfg, agent_factory, writer=writer, llm_client=llm_client).run()
+        result = Engine(cfg, agent_factory, writer=writer, renderer=renderer,
+                        llm_client=llm_client).run()
     wall = time.perf_counter() - start
 
     summary = {**dataclasses.asdict(result), "config_hash": config_hash(cfg), "seed": cfg.seed,
                "wall_time_s": wall}
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     if llm_client is not None:
-        usage = getattr(llm_client, "usage", None)
-        usage = usage() if callable(usage) else usage
-        (run_dir / "llm_usage.json").write_text(json.dumps(usage, indent=2, sort_keys=True) + "\n")
+        (run_dir / "llm_usage.json").write_text(
+            json.dumps(llm_client.usage.to_dict(), indent=2, sort_keys=True) + "\n")
     return run_dir
 
 

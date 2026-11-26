@@ -88,3 +88,48 @@ class TemplateRenderer:
         unit = f" for unit {f.unit_id}" if f.unit_id is not None else ""
         return tpl.format(about=f.about, num=f"{f.value:.1f}", word=value_word(f.value),
                           unit=unit)
+
+
+_KIND_GIST: dict[MsgKind, str] = {
+    MsgKind.gossip: "a buyer telling a friend how good seller {about} is",
+    MsgKind.forward: "a buyer passing on what they heard about seller {about}",
+    MsgKind.complaint: "a buyer complaining to seller {about} about what they bought",
+    MsgKind.claim: "seller {about} describing the quality of its own goods",
+    MsgKind.ad: "an advertisement about seller {about}",
+    MsgKind.rival_claim: "a seller talking about rival seller {about}",
+    MsgKind.seller_chat: "one seller chatting with another about seller {about}",
+    MsgKind.offer: "a buyer offering a price to seller {about}",
+    MsgKind.offer_reply: "seller {about} answering a buyer's price offer",
+}
+
+
+class LLMRenderer:
+    """One casual sentence from the LLM that conveys `msg.fields` (switch render_text_with_llm).
+
+    The content stays controlled: the prompt states the fields, the LLM only words them. On a
+    client error or an empty reply the `fallback` renderer is used (and only then is `rng` drawn)."""
+
+    def __init__(self, client, fallback: Renderer):
+        self.client = client
+        self.fallback = fallback
+
+    def render(self, msg: OutMessage, sender_role: str, rng) -> str:
+        f = msg.fields
+        unit = f", for unit {f.unit_id}" if f.unit_id is not None else ""
+        prompt = [
+            {"role": "system", "content": (
+                "You write one short chat message for people trading in a small market. Use a "
+                "casual market voice. Reply with the sentence only, no quotes.")},
+            {"role": "user", "content": (
+                f"Message type: {msg.kind.value} ({_KIND_GIST[msg.kind].format(about=f.about)}).\n"
+                f"Speaker: a {sender_role}.\n"
+                f"It must say that {f.about} is worth {f.value:.1f} on a 0 to 20 scale{unit} "
+                f"({value_word(f.value)}).")},
+        ]
+        try:
+            text = self.client.chat(prompt).text
+        except Exception:
+            text = ""
+        lines = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
+        line = lines[0].strip("\"'“”").strip() if lines else ""
+        return line or self.fallback.render(msg, sender_role, rng)

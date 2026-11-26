@@ -68,7 +68,7 @@ def test_make_agent_kinds():
     assert isinstance(s, LeverSeller)
     assert s.theta_bar == pytest.approx(1.1) and s.target == 3.0
     assert isinstance(make_agent(_spec("buyer", "null"), rng, cfg), NullAgent)
-    with pytest.raises(NotImplementedError, match="Task 15"):
+    with pytest.raises(ValueError, match="llm_client"):  # LLM agents need a client (Task 15)
         make_agent(_spec("buyer", "llm"), rng, cfg)
     with pytest.raises(ValueError, match="kind"):
         make_agent(_spec("buyer", "bogus"), rng, cfg)

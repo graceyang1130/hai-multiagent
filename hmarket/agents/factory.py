@@ -8,21 +8,26 @@ from hmarket.agents.lever_buyer import LeverBuyer
 from hmarket.agents.lever_seller import LeverSeller
 from hmarket.sim.config import SimConfig
 from hmarket.sim.population import AgentSpec
+from hmarket.wrappers.llm_agent import LLMAgent
 
 
 def make_agent(spec: AgentSpec, rng: np.random.Generator, cfg: SimConfig, llm_client=None,
                *, theta_bar: float = 1.0) -> Agent:
-    """Kind `lever` -> LeverBuyer / LeverSeller, `null` -> NullAgent, `llm` -> LLMAgent (Task 15).
+    """Kind `lever` -> LeverBuyer / LeverSeller, `null` -> NullAgent, `llm` -> LLMAgent.
 
     `theta_bar` is the mean θ of the run's buyers, given to lever sellers (Ruling R8); the
-    engine's default factory passes it. Lever agents get `cfg.channels` (Ruling R11)."""
+    engine's default factory passes it. Lever and LLM agents get `cfg.channels` (Ruling R11).
+    LLM agents need `llm_client`."""
     if spec.kind == "null":
         return NullAgent(spec, rng)
+    eco = cfg.economy
     if spec.kind == "llm":
-        raise NotImplementedError("LLM agents arrive in Task 15")
+        if llm_client is None:
+            raise ValueError(f"{spec.agent_id} is an llm agent but no llm_client was given")
+        return LLMAgent(spec, rng, llm_client, value_range=eco.value_range,
+                        channels=cfg.channels, end_warning_minutes=cfg.end_warning_minutes)
     if spec.kind != "lever":
         raise ValueError(f"unknown agent kind {spec.kind!r} for {spec.agent_id}")
-    eco = cfg.economy
     if spec.role == "buyer":
         return LeverBuyer(spec, rng, eco.value_range, cfg.sellers.n, channels=cfg.channels)
     return LeverSeller(spec, rng, eco.value_range, theta_bar=theta_bar,
