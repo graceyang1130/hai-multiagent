@@ -229,7 +229,7 @@ def test_forward_keeps_rumor_and_increments_hop(tmp_path):
     assert fwd["rumor_id"] == orig["rumor_id"] and fwd["origin"] == a
     assert fwd["hop"] == orig["hop"] + 1 and fwd["parent_msg"] == orig["msg_id"]
     assert fwd["labels"]["is_distortion"] is True
-    assert orig["text"] == "[gossip] s1: 4.0"  # R2 fallback renderer
+    assert "s1" in orig["text"] and "4.0" in orig["text"]  # default TemplateRenderer
 
 
 def test_invalid_message_rejected_and_logged(tmp_path):

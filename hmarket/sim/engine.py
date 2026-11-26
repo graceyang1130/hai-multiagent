@@ -20,6 +20,7 @@ from typing import Callable
 import numpy as np
 
 from hmarket.agents.base import Agent
+from hmarket.agents.text_render import TemplateRenderer
 from hmarket.events.labels import label_forward, label_report, label_rival_claim
 from hmarket.events.schema import SCHEMA_VERSION, make_event
 from hmarket.events.writer import EventWriter, dumps
@@ -127,7 +128,7 @@ class Engine:
         self._factory = agent_factory
         self._writer = writer
         self._external = frozenset(external)
-        self._renderer = renderer  # .render(out_msg, sender_role, rng) -> str
+        self._renderer = renderer if renderer is not None else TemplateRenderer()  # .render(out_msg, sender_role, rng) -> str
         self._world: World | None = None
         self._tick = 0
 
@@ -802,9 +803,7 @@ class Engine:
         return msg
 
     def _render(self, out: OutMessage, role: str) -> str:
-        if self._renderer is not None:
-            return self._renderer.render(out, role, self._misc_rng)
-        return f"[{out.kind.value}] {out.fields.about}: {out.fields.value:.1f}"  # Ruling R2
+        return self._renderer.render(out, role, self._misc_rng)
 
     def _labels(self, aid: str, kind: MsgKind, fields: MsgFields, parent: Message | None) -> dict:
         """Reports are labeled against the sender's truth (see `_truth`); rival claims also get
