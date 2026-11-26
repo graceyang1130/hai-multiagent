@@ -342,11 +342,15 @@ def test_full_information_initializes_beliefs():
     assert b.beliefs.mu("s0") == pytest.approx(moved)
 
 
-def _expectation_for(price, reliance, seed=0):
-    """purchase_expectation when buying s0's only listing at `price`, after three own purchases
-    on the line q̂ = 2 + p (from s1, so s0's belief is untouched by them)."""
-    recs = [PurchaseRecord(i, "s1", i, p, utility=q, expectation=10.0)
-            for i, (p, q) in enumerate([(2.0, 4.0), (6.0, 8.0), (10.0, 12.0)])]
+def _recs(pq):
+    return [PurchaseRecord(i, "s1", i, p, utility=q, expectation=10.0)
+            for i, (p, q) in enumerate(pq)]
+
+
+def _expectation_for(price, reliance, seed=0, pq=((2.0, 4.0), (6.0, 8.0), (10.0, 12.0))):
+    """purchase_expectation when buying s0's only listing at `price`, after own purchases `pq`
+    (from s1, so s0's belief is untouched by them); by default on the line q̂ = 2 + p."""
+    recs = _recs(pq)
     b = make_buyer(seed, rationality=5.0, price_signal_reliance=reliance)
     b.beliefs.update("s0", 18.0, 10.0, 1.0)  # believed high, so the listing is bought
     b.act(make_obs(purchases=recs, bought_this_minute=True))
@@ -374,3 +378,31 @@ def test_purchase_expectation_without_price_model_is_belief():
     dec = b.act(make_obs(listings=[Listing(7, "s0", 8.0, None)]))
     assert dec.purchase == 7
     assert dec.purchase_expectation == pytest.approx(b.beliefs.mu("s0"))
+
+
+def test_price_line_needs_price_spread():
+    """R17: own-purchase prices spanning < 1 fit no price line, so no R16 term."""
+    pq = ((5.0, 2.0), (5.3, 10.0), (5.6, 18.0))  # steep but near-collinear prices (ptp 0.6)
+    e, mu = _expectation_for(8.0, 1.0, pq=pq)
+    assert e == pytest.approx(mu)
+
+
+@pytest.mark.parametrize("price, bound", [(8.0, 20.0), (1.0, 0.0)])
+def test_steep_price_line_clipped_to_value_range(price, bound):
+    """R17: the line q̂ = 10·p − 40 predicts 40 at p = 8 and −30 at p = 1; the prediction is
+    clipped to [0, 20], so with reliance 1 the expectation is exactly the bound."""
+    pq = ((4.0, 0.0), (5.0, 10.0), (6.0, 20.0))
+    e, _ = _expectation_for(price, 1.0, pq=pq)
+    assert e == pytest.approx(bound)
+
+
+def test_price_signal_prediction_clipped():
+    """R17: the once-per-minute price-signal update uses the clipped prediction too."""
+    recs = _recs(((4.0, 0.0), (5.0, 10.0), (6.0, 20.0)))
+    b = make_buyer(price_signal_reliance=0.5)
+    b.act(make_obs(purchases=recs, bought_this_minute=True))
+    ref = BeliefBook(prior_mu=b.beliefs.mu("s0"), prior_tau=b.beliefs.tau("s0"))
+    ref.update("s0", 20.0, TAU_PRICE, 0.5)  # 10·8 − 40 = 40, clipped to 20
+    b.act(make_obs(new_minute=True, purchases=recs, listings=[Listing(7, "s0", 8.0, None)],
+                   bought_this_minute=True))
+    assert b.beliefs.mu("s0") == pytest.approx(ref.mu("s0"))

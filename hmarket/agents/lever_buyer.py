@@ -9,7 +9,8 @@ Under full information (`obs.true_means` given), the first such observation sets
 belief to μ = true mean, τ = 1/SIGMA_E².
 The purchase expectation is E[q | p, info] (Ruling R16): μ plus the claim shift, plus, once the
 own-purchase price line q̂ ≈ a + b·p is fitted, price_signal_reliance·((a + b·p) − μ) at the
-chosen listing's price.
+chosen listing's price. The line is used only when own-purchase prices span ≥ MIN_PRICE_SPREAD,
+and its prediction is clipped to the value range, here and in the price signal (Ruling R17).
 
 A purchase is reported when its PurchaseRecord is first seen (the next observation after the
 purchase), since the engine only counts it as experience from then on.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from typing import Callable
 
 import numpy as np
 
@@ -43,6 +45,7 @@ _SIGNAL_KINDS = (MsgKind.gossip, MsgKind.forward, MsgKind.ad, MsgKind.rival_clai
 _RUMOR_KINDS = (MsgKind.gossip, MsgKind.forward)
 _REPORT_GRID = np.arange(-6.0, 7.0)  # report offsets from q̂
 _SCARCITY_MINUTES = 5
+MIN_PRICE_SPREAD = 1.0  # own-purchase prices must span this much to fit a price line (R17)
 
 
 def _softmax(z: np.ndarray) -> np.ndarray:
@@ -61,6 +64,7 @@ class LeverBuyer(BaseAgent):
         self._can_complain = ch.complaints_enabled
         self._seller_ids: list[str] = []
         lo, hi = value_range
+        self.lo, self.hi = float(lo), float(hi)
         self.span = float(hi - lo)
         self.n_sellers = int(n_sellers)
         self.theta = spec.utility.theta if spec.utility is not None else 1.0
@@ -173,26 +177,30 @@ class LeverBuyer(BaseAgent):
             self.beliefs.update(s, mu_market + (share - 1 / self.n_sellers) * self.span,
                                 TAU_HERD, h)
 
-    def _price_model(self, obs: Observation) -> tuple[float, float] | None:
-        """(a, b) of the least-squares line q̂ ≈ a + b·p over own purchases; None below 3."""
-        if len(obs.purchases) < 3:
+    def _price_model(self, obs: Observation) -> Callable[[float], float] | None:
+        """p -> q̂ predicted by the least-squares line q̂ ≈ a + b·p over own purchases, clipped
+        to the value range (Ruling R17). None when price_signal_reliance is 0, with fewer than
+        3 own purchases, or when their prices span less than MIN_PRICE_SPREAD."""
+        if self.levers["price_signal_reliance"] <= 0 or len(obs.purchases) < 3:
             return None
         p = np.array([rec.price for rec in obs.purchases])
+        if np.ptp(p) < MIN_PRICE_SPREAD:
+            return None
         q = np.array([rec.utility for rec in obs.purchases]) / self.theta
         (a, b), *_ = np.linalg.lstsq(np.column_stack([np.ones_like(p), p]), q, rcond=None)
-        return float(a), float(b)
+        lo, hi = self.lo, self.hi
+        return lambda price: float(min(hi, max(lo, a + b * price)))
 
     def _price_signal(self, obs: Observation) -> None:
-        r = self.levers["price_signal_reliance"]
-        model = self._price_model(obs) if r > 0 else None
-        if model is None:
+        predict = self._price_model(obs)
+        if predict is None:
             return
-        a, b = model
+        r = self.levers["price_signal_reliance"]
         prices: dict[str, list[float]] = {}
         for lst in obs.listings:
             prices.setdefault(lst.seller_id, []).append(lst.price)
         for s, ps in prices.items():  # one update per seller, at its mean listed price (R12)
-            self.beliefs.update(s, a + b * float(np.mean(ps)), TAU_PRICE, r)
+            self.beliefs.update(s, predict(float(np.mean(ps))), TAU_PRICE, r)
 
     # ------------------------------------------------------------------ choice
     def _wtp(self, seller: str) -> float:
@@ -236,10 +244,9 @@ class LeverBuyer(BaseAgent):
         dec.purchase = lst.unit_id
         mu = self.beliefs.mu(s)
         expectation = mu + self._claim_shift(lst) / self.theta
-        model = self._price_model(obs)
-        if model is not None:  # E[q | p, info] rises with this listing's price (Ruling R16)
-            a, b = model
-            expectation += self.levers["price_signal_reliance"] * ((a + b * lst.price) - mu)
+        predict = self._price_model(obs)
+        if predict is not None:  # E[q | p, info] rises with this listing's price (Ruling R16)
+            expectation += self.levers["price_signal_reliance"] * (predict(lst.price) - mu)
         dec.purchase_expectation = float(expectation)
         if lst.claim is not None:  # the claim is a report from the seller, scored on experience
             self._pending.setdefault(s, {})[s] = float(lst.claim)
