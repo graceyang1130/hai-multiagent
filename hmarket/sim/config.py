@@ -217,16 +217,30 @@ def _set_dotted(d: dict, path: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
+# Dict-valued keys whose YAML value replaces the default wholesale instead of merging into it.
+_REPLACE_KEYS = ("tags", "params")
+
+
+def _merge(base: dict, over: dict) -> None:
+    """Recursively merge `over` into `base` in place. A lever distribution (a dict with a `dist`
+    key) and the keys in _REPLACE_KEYS replace the default whole; lists replace too."""
+    for key, val in over.items():
+        cur = base.get(key)
+        if (isinstance(val, dict) and isinstance(cur, dict) and key not in _REPLACE_KEYS
+                and "dist" not in val):
+            _merge(cur, val)
+        else:
+            base[key] = val
+
+
 def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> SimConfig:
-    """Load YAML (missing keys take defaults), then apply dotted-path overrides."""
+    """Load YAML, merged recursively into the defaults (missing keys at any depth take
+    defaults, e.g. setting only `buyers.utility.omega` keeps status/eta/lam), then apply
+    dotted-path overrides."""
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
     base = dump_config(SimConfig())
-    for key, val in raw.items():
-        if isinstance(val, dict) and isinstance(base.get(key), dict) and key not in ("tags",):
-            base[key].update(val)
-        else:
-            base[key] = val
+    _merge(base, raw)
     for p, v in (overrides or {}).items():
         _set_dotted(base, p, v)
     return config_from_dict(base)

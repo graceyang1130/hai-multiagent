@@ -11,8 +11,15 @@ from hmarket.metrics.load import RunData, mean
 COLUMNS = ["rumor_id", "kind", "origin_is_lie", "reach", "t50", "depth", "distortion"]
 
 
-def rumor_stats(run: RunData) -> pd.DataFrame:
-    """One row per rumor_id (public claims, sent to "*", are not rumors).
+RUMOR_KINDS = ("gossip", "forward")
+
+
+def rumor_stats(run: RunData, kinds: tuple[str, ...] = RUMOR_KINDS) -> pd.DataFrame:
+    """One row per rumor_id whose origin (hop-0) message kind is in `kinds` (public claims, sent
+    to "*", are never rumors). By default only buyer word of mouth (gossip and its forwards);
+    pass e.g. `kinds=("ad", "rival_claim")` for seller messages as a separate class. A rumor is
+    every copy of one origin decision: siblings sent to several recipients share a rumor_id,
+    and forwards keep their parent's, whatever their own kind.
 
     reach: unique buyer recipients (delivered) / n_buyers. t50: ticks from the origin send until
     half of the final reach (rounded up) has heard it; NaN when nobody heard it. depth: max hop.
@@ -30,6 +37,8 @@ def rumor_stats(run: RunData) -> pd.DataFrame:
         if rid is not None and d["recipient"] in buyers:
             first_heard[rid].setdefault(d["recipient"], d["tick"])
 
+    msgs = {rid: ms for rid, ms in msgs.items()
+            if next(m for m in ms if m["hop"] == 0)["kind"] in kinds}
     rows = []
     for rid, ms in msgs.items():
         origin = next(m for m in ms if m["hop"] == 0)

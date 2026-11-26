@@ -1,5 +1,6 @@
 """Task 7: market actions (prices, claims, purchases, ratings, messages, negotiation, intent)
 and per-sub-action decision validation. Agents are driven by hand as external agents."""
+import dataclasses
 import json
 import math
 
@@ -635,3 +636,51 @@ def test_action_probs_cleaned():
         (B0, "action_probs['bad']"), (B0, "action_probs['flag']"), (B0, "action_probs['s']"),
         (B0, "action_probs[3]"), (B1, "action_probs")]
     assert {e["reason"] for e in h.invalid()} == {"bad_action_probs"}
+
+
+# --------------------------------------------------------------------------- final fix wave
+def test_one_gossip_to_many_neighbours_is_one_rumor():
+    """C2: non-forward messages of one decision with the same (kind, about, value) share one
+    rumor_id; another value, another decision or another sender starts a new rumor."""
+    h = Harness(cfg())
+    h.step(b00=Decision(messages=[gossip(B1, S0, 5.0), gossip("b02", S0, 5.0),
+                                  gossip("b04", S0, 5.0), gossip("b05", S0, 6.0)]),
+           b01=Decision(messages=[gossip(B0, S0, 5.0)]))
+    sends = h.log.of("message_send")
+    by_sender = {}
+    for e in sends:
+        by_sender.setdefault(e["sender"], []).append(e["rumor_id"])
+    a, b, c, d = by_sender[B0]
+    assert a == b == c and d != a
+    assert by_sender[B1][0] not in (a, d)
+    h.step(b00=Decision(messages=[gossip(B1, S0, 5.0)]))
+    assert h.log.of("message_send")[-1]["rumor_id"] not in (a, d)
+
+
+def test_echo_dedup_fires_across_sibling_messages():
+    """C2: b00 gossips to b01 and b02 (one rumor); b02 forwards its copy to b01, so b01 hears
+    the same rumor twice and a lever buyer with echo_dedup=1 ignores the echo."""
+    from hmarket.agents.lever_buyer import LeverBuyer
+
+    h = Harness(cfg(), ext=(B0, B1, "b02", S0))
+    h.step(b00=Decision(messages=[gossip(B1, S1, 19.0), gossip("b02", S1, 19.0)]))
+    (m,) = h.wait_inbox("b02")
+    h.step(b02=Decision(messages=[OutMessage(B1, MsgKind.forward, MsgFields(S1, 19.0),
+                                             forward_of=m.msg_id)]))
+    sends = h.log.of("message_send")
+    assert len({e["rumor_id"] for e in sends}) == 1
+    heard = list(h.obs[B1].inbox)
+    while len(heard) < 2:
+        h.step()
+        heard += h.obs[B1].inbox
+    assert len(heard) == 2 and heard[0].rumor_id == heard[1].rumor_id
+
+    neutral = {k: 0.0 for k in h.eng.specs[B1].levers}
+    neutral.update(activity=1.0, truthfulness=1.0, rumor_susceptibility=1.0,
+                   open_mindedness=1.0, rationality=1.0, memory=1.0)
+    spec = dataclasses.replace(h.eng.specs[B1], levers={**neutral, "echo_dedup": 1.0})
+    one = LeverBuyer(spec, np.random.default_rng(0), (0.0, 20.0), 2)
+    one.act(dataclasses.replace(h.obs[B1], inbox=heard[:1], listings=[]))
+    both = LeverBuyer(spec, np.random.default_rng(0), (0.0, 20.0), 2)
+    both.act(dataclasses.replace(h.obs[B1], inbox=heard, listings=[]))
+    assert both.beliefs.mu(S1) == pytest.approx(one.beliefs.mu(S1))

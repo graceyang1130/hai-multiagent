@@ -199,6 +199,7 @@ class Engine:
                 self._trigger_schedules.setdefault(sch.on_trigger, []).append((aid, sch))
 
         self._msgs: dict[str, Message] = {}
+        self._decision_rumors: dict[tuple, str] = {}
         self._offers: dict[str, _Offer] = {}
         self._sold_tick: set[int] = set()  # units sold in this tick's apply phase
         self._known: dict[str, int] = {}  # per buyer: purchases made before this apply phase
@@ -454,6 +455,7 @@ class Engine:
             self._reject(aid, "decision", _Invalid(
                 "bad_decision", f"expected a Decision, got {type(dec).__name__}"))
             return
+        self._decision_rumors = {}  # rumors started by this decision (see `_emit`)
         errors = self._entries(aid, "errors", dec.errors, list)
         if errors:
             self._reject(aid, "errors", _Invalid("agent_errors"), [str(e) for _, e in errors])
@@ -784,13 +786,19 @@ class Engine:
               *, deliver_tick: int, labels: dict, parent: Message | None = None,
               enqueue: bool = True) -> Message:
         """Create, record and log a validated message. A forward keeps its parent's rumor_id and
-        origin with hop + 1; anything else starts a new rumor r{n} with origin = sender."""
+        origin with hop + 1. Any other message starts a rumor r{n} with origin = sender, except
+        that all non-forward messages of one decision with the same (kind, about, value, unit_id)
+        share one rumor_id: one gossip sent to three neighbours is one rumor, not three."""
         w, t = self._world, self._tick
         if parent is not None:
             rumor_id, origin, hop = parent.rumor_id, parent.origin, parent.hop + 1
         else:
-            rumor_id, origin, hop = f"r{w.next_rumor_id}", aid, 0
-            w.next_rumor_id += 1
+            key = (aid, kind, fields.about, fields.value, fields.unit_id)
+            rumor_id = self._decision_rumors.get(key)
+            if rumor_id is None:
+                rumor_id = self._decision_rumors[key] = f"r{w.next_rumor_id}"
+                w.next_rumor_id += 1
+            origin, hop = aid, 0
         if text is None:
             out = OutMessage(recipient, kind, fields,
                              forward_of=parent.msg_id if parent else None)

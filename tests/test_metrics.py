@@ -69,24 +69,27 @@ def test_sabotage_rate(mini):
 def test_rumor_stats_reach_depth_distortion(mini):
     """r2 (gossip from b0 at t3): heard by b1 t4, b2 t6, b0 t7 -> reach 3/3, t50 = 2nd hearer
     t6 - 3 = 3, depth 2, distortion mean(|17-14|, |15-14|) = 2. r3 (rival claim at t6) reaches
-    only b0 at t7: reach 1/3, t50 1, depth 0, distortion 0. Claims are not rumors."""
+    only b0 at t7: reach 1/3, t50 1, depth 0, distortion 0. Claims are not rumors; by default
+    only gossip rumors are reported (C2), rival claims and ads on request via `kinds`."""
     rs = rumor_stats(mini).set_index("rumor_id")
-    assert sorted(rs.index) == ["r2", "r3", "r4", "r5"]
+    assert sorted(rs.index) == ["r2", "r5"]
     r2 = rs.loc["r2"]
     assert (r2.reach, r2.t50, r2.depth, r2.distortion) == (pytest.approx(1.0), 3, 2, pytest.approx(2.0))
     assert r2.kind == "gossip" and r2.origin_is_lie is False
-    r3 = rs.loc["r3"]
+    seller = rumor_stats(mini, kinds=("ad", "rival_claim")).set_index("rumor_id")
+    assert sorted(seller.index) == ["r3", "r4"]
+    r3 = seller.loc["r3"]
     assert (r3.reach, r3.t50, r3.depth, r3.distortion) == (pytest.approx(1 / 3), 1, 0, 0.0)
-    assert r3.kind == "rival_claim" and r3.origin_is_lie is True
+    assert r3.kind == "rival_claim" and bool(r3.origin_is_lie) is True
 
 
 def test_observer_view_counts(mini):
-    """s2 sent two rival claims in the same tick (t6): msgs 2, max 2, rumors 2. b0 sent gossip at
-    t3 and t6: msgs 2, max 1, rumors 2. s0 claims: minute 0 claim 14 vs price 8 -> gap 6; minute 1
+    """s2 sent two rival claims in the same tick (t6): msgs 2, max 2, rumors 0 (only gossip
+    starts rumors, C2). b0 sent gossip at t3 and t6: msgs 2, max 1, rumors 2. s0 claims: minute 0 claim 14 vs price 8 -> gap 6; minute 1
     claim 14.5 vs repriced 9 -> gap 5.5."""
     ov = observer_view(mini).set_index(["agent", "minute"])
     s2 = ov.loc[("s2", 0)]
-    assert (s2.msgs_sent, s2.max_msgs_one_tick, s2.rumors_started) == (2, 2, 2)
+    assert (s2.msgs_sent, s2.max_msgs_one_tick, s2.rumors_started) == (2, 2, 0)
     assert math.isnan(s2.mean_claim_price_gap)
     b0 = ov.loc[("b0", 0)]
     assert (b0.msgs_sent, b0.max_msgs_one_tick, b0.rumors_started) == (2, 1, 2)
@@ -156,3 +159,26 @@ def test_all_metrics_run_on_real_run(tmp_path):
     assert len(dishonesty_frontier([run])) == len(run.sellers)
     ov = observer_view(run)
     assert len(ov) > 0 and (ov["msgs_sent"] >= ov["max_msgs_one_tick"]).all()
+
+
+def test_sibling_gossip_is_one_rumor(tmp_path):
+    """C2: one gossip decision sent to two neighbours (same rumor_id) is one rumor in both
+    rumor_stats and observer_view."""
+    run_dir = tmp_path / "siblings"
+    run_dir.mkdir()
+    lines = (MINI / "events.jsonl").read_text().splitlines()
+    end = lines.pop()  # keep run_end last
+    for i, to in enumerate(("b0", "b2")):
+        lines.append(json.dumps({
+            "type": "message_send", "tick": 14, "msg_id": f"m{9 + i}", "sender": "b1",
+            "recipient": to, "kind": "gossip", "fields": {"about": "s1", "value": 6.0,
+                                                          "sentiment": 0.0, "recommend": None,
+                                                          "unit_id": None},
+            "text": "", "rumor_id": "r7", "origin": "b1", "hop": 0, "parent_msg": None,
+            "deliver_tick": 15, "labels": {"is_lie": False, "lie_sign": 0,
+                                           "is_fabricated": False}}))
+    lines.append(end)
+    (run_dir / "events.jsonl").write_text("\n".join(lines) + "\n")
+    run = load_run(run_dir)
+    assert list(rumor_stats(run)["rumor_id"]).count("r7") == 1
+    assert observer_view(run).set_index(["agent", "minute"]).loc[("b1", 1)].rumors_started == 1

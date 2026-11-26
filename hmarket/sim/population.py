@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from hmarket.sim.config import LeverDist, ScheduleSpec, SimConfig
+from hmarket.sim.config import LeverDist, ScheduleSpec, SimConfig, _default_utility
 from hmarket.sim.distributions import make_dist
 from hmarket.sim.utility import BuyerUtility
 
@@ -115,7 +115,9 @@ def load_presets(path: str | Path | None = None) -> dict[str, dict]:
 
 
 def _sample_utility(dists: dict[str, LeverDist], rng: np.random.Generator) -> BuyerUtility:
-    vals = {k: _draw(dists.get(k, _DEFAULT_DIST), rng, *UTILITY_RANGES[k]) for k in UTILITY_RANGES}
+    """A missing utility key takes its default (`_default_utility`: channels off, λ = 2.25)."""
+    default = _default_utility()
+    vals = {k: _draw(dists.get(k, default[k]), rng, *UTILITY_RANGES[k]) for k in UTILITY_RANGES}
     return BuyerUtility(**vals)
 
 
