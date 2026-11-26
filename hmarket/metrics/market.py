@@ -15,8 +15,23 @@ def realized_surplus(run: RunData) -> float:
 
 
 def efficiency(run: RunData, upper: float) -> float:
-    """Realized surplus as a share of `upper` (NaN when `upper` is not positive)."""
+    """Realized surplus as a share of `upper` (NaN when `upper` is not positive). With the MILP
+    bound as `upper`, note its unit-level-knowledge assumption (see efficiency_vs_full_info)."""
     return realized_surplus(run) / upper if upper > 0 else math.nan
+
+
+def efficiency_vs_full_info(run: RunData, full_info_run: RunData) -> float:
+    """Realized surplus of `run` as a share of a full-information benchmark run's realized
+    surplus (e.g. configs/benchmarks/full_info.yaml at the same seed); NaN when the benchmark's
+    surplus is not positive.
+
+    This is the behavioral yardstick. The MILP bound (`benchmarks.upper_bound`, used by
+    `efficiency`) assumes unit-level knowledge (every unit's value) and perfect taste matching
+    (each unit to the buyer with the highest θ that can afford it), which no buyer in the market
+    has: buyers learn seller means, not units. Full-information lever buyers know seller means,
+    so this ratio isolates the cost of imperfect information about sellers."""
+    full = realized_surplus(full_info_run)
+    return realized_surplus(run) / full if full > 0 else math.nan
 
 
 def price_value_corr(run: RunData) -> float:

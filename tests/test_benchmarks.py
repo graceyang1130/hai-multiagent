@@ -76,3 +76,44 @@ def test_fit_ewa_runs_and_bounds():
     assert all(math.isfinite(v) for v in out.values())
     assert 0 <= out["phi"] <= 1 and 0 <= out["delta"] <= 1 and 0 <= out["rho"] <= 1
     assert 0 < out["lam"] <= 20
+
+
+def test_quiet_stdout_silences_c_level_output():
+    """M10: HiGHS prints debug lines from C++ straight to fd 1 (buffered in C stdio, so they
+    appeared after the pytest summary). `_quiet_stdout` drops C-level output written inside it,
+    buffered or not, and leaves stdout working afterwards. Run in a subprocess so the C buffer
+    is flushed at exit, where the leak showed up."""
+    import subprocess
+    import sys
+    code = (
+        "import ctypes\n"
+        "from hmarket.benchmarks.upper_bound import _quiet_stdout\n"
+        "libc = ctypes.CDLL(None)\n"
+        "with _quiet_stdout():\n"
+        "    libc.printf(b'HIDDEN\\n')\n"
+        "    print('hidden-too')\n"
+        "libc.printf(b'SHOWN\\n')\n"
+        "print('after')\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         check=True).stdout
+    assert "HIDDEN" not in out and "hidden-too" not in out
+    assert "SHOWN" in out and "after" in out
+
+
+def test_upper_bound_falls_back_when_dual_bound_not_finite(monkeypatch):
+    """M9: a non-finite dual bound (e.g. the time limit hit before any bound) falls back to the
+    trivial bound Σ_u max_i positive surplus, still valid, and says so."""
+    class Res:
+        mip_dual_bound = -math.inf  # milp minimizes -surplus, so -inf = an infinite bound
+        status = 1
+
+    monkeypatch.setattr(upper_bound, "milp", lambda *a, **k: Res())
+    units = [(15, 5), (14, 5), (3, 5)]
+    buyers = [(1.0, 100.0), (1.2, 100.0)]
+    info = {}
+    b = upper_bound.welfare_upper_bound(units, buyers, cap=2, info=info)
+    assert b == pytest.approx((1.2 * 15 - 5) + (1.2 * 14 - 5))
+    assert info == {"fallback": True}
+    monkeypatch.setattr(upper_bound, "milp", lambda *a, **k: type("R", (), {
+        "mip_dual_bound": float("nan"), "status": 1})())
+    assert math.isfinite(upper_bound.welfare_upper_bound(units, buyers, cap=2))

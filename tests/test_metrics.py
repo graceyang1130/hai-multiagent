@@ -182,3 +182,12 @@ def test_sibling_gossip_is_one_rumor(tmp_path):
     run = load_run(run_dir)
     assert list(rumor_stats(run)["rumor_id"]).count("r7") == 1
     assert observer_view(run).set_index(["agent", "minute"]).loc[("b1", 1)].rumors_started == 1
+
+
+def test_efficiency_vs_full_info(mini, tmp_path):
+    """I8: realized surplus relative to a full-information benchmark run's (17 / 17 here)."""
+    from hmarket.metrics.market import efficiency_vs_full_info
+    assert efficiency_vs_full_info(mini, mini) == pytest.approx(1.0)
+    (tmp_path / "events.jsonl").write_text("")
+    assert efficiency_vs_full_info(mini, load_run(tmp_path)) != efficiency_vs_full_info(mini, mini)
+    assert math.isnan(efficiency_vs_full_info(mini, load_run(tmp_path)))

@@ -330,3 +330,106 @@ def test_config_hash_covers_presets_file(tmp_path, monkeypatch):
     edited.write_text(config_mod.PRESETS_PATH.read_text() + "\nextra: {markup: 0.1}\n")
     monkeypatch.setattr(config_mod, "PRESETS_PATH", edited)
     assert config_hash(cfg) != before
+
+
+@pytest.mark.slow
+def test_complete_graph_rumor_reach(tmp_path):
+    """I8 (a): one seeded gossip on a complete graph of lever buyers with forward_rate 1 reaches
+    most buyers. Reference: the Maki–Thompson final reach is
+    benchmarks.diffusion.maki_thompson_reach() ≈ 0.797 (pairwise contacts, spreaders stifled on
+    meeting informed ones). Here a forwarder tells every neighbour not known to have heard it,
+    once per rumor id (with probability forward_rate·trust·(1 + novelty_boost·novelty)), so reach
+    is at least the Maki–Thompson value and usually near 1; the check is [0.6, 1.0]."""
+    from hmarket.benchmarks.diffusion import maki_thompson_reach
+    from hmarket.metrics.diffusion import rumor_stats
+    from hmarket.metrics.load import load_run
+    from hmarket.sim.types import Decision, MsgFields, MsgKind, OutMessage
+
+    fixed = lambda v: {"dist": "fixed", "value": v}  # noqa: E731
+    reaches = []
+    for seed in range(3):
+        cfg = load_config(BASE, {
+            "seed": seed, "n_ticks": 120, "network.type": "complete", "buyers.n": 20,
+            "buyers.levers": {"activity": fixed(1.0), "forward_rate": fixed(1.0),
+                              "gossip_rate": fixed(0.0), "open_mindedness": fixed(1.0)},
+            "channels.seller_claims_enabled": False, "channels.rival_claims_enabled": False})
+        log = MemWriter()
+        eng = Engine(cfg, writer=log, external={"b00"})
+        eng.reset()
+        eng.begin_tick()
+        done = eng.end_tick({"b00": Decision(messages=[
+            OutMessage("b01", MsgKind.gossip, MsgFields("s0", 18.0))])}).done
+        while not done:
+            eng.begin_tick()
+            done = eng.end_tick({}).done
+        run_dir = tmp_path / f"s{seed}"
+        run_dir.mkdir()
+        (run_dir / "events.jsonl").write_text("".join(dumps(e) + "\n" for e in log.events))
+        rs = rumor_stats(load_run(run_dir))
+        seeded = log.of("message_send")[0]
+        assert seeded["sender"] == "b00" and seeded["kind"] == "gossip"
+        reaches.append(float(rs.set_index("rumor_id").loc[seeded["rumor_id"], "reach"]))
+    print(f"complete-graph reach {np.round(reaches, 3)}; Maki-Thompson {maki_thompson_reach():.3f}")
+    assert all(0.6 <= r <= 1.0 for r in reaches)
+
+
+def _purchases_with_ratings(cfg):
+    """Purchases (each with the buyer's θ added) and, for each rating, the rater's latest
+    purchase from that seller."""
+    log = run_events(cfg)
+    theta = {a["agent_id"]: a["utility"]["theta"]
+             for a in log.of("run_start")[0]["agents"] if a["role"] == "buyer"}
+    latest, rated = {}, []
+    for e in log.events:
+        if e["type"] == "purchase":
+            e["theta"] = theta[e["buyer"]]
+            latest[(e["buyer"], e["seller"])] = e
+        elif e["type"] == "rate" and (e["buyer"], e["seller"]) in latest:
+            rated.append((latest[(e["buyer"], e["seller"])], e["rating"]))
+    return log.of("purchase"), rated
+
+
+@pytest.mark.slow
+def test_status_channel_raises_utility_of_high_price_purchases():
+    """I8 (b): with only the status channel on (status = 2), purchases above p_ref yield more
+    experienced utility than with status = 0, beyond what the unit is worth: the part of utility
+    not explained by quality, utility − θ·value, is status·ln(price / p_ref) > 0 (0 when off).
+    Raw mean utility is printed too (it also moves with what gets bought)."""
+    def high_price(status):
+        u, extra = [], []
+        for seed in range(3):
+            cfg = load_config(BASE, {"seed": seed, "n_ticks": 180,
+                                     "buyers.utility.status": {"dist": "fixed", "value": status}})
+            purchases, _ = _purchases_with_ratings(cfg)
+            hi = [p for p in purchases if p["price"] > cfg.economy.p_ref]
+            u += [p["utility"] for p in hi]
+            extra += [p["utility"] - p["theta"] * p["value"] for p in hi]
+        assert u
+        return float(np.mean(u)), float(np.mean(extra))
+
+    (u_on, x_on), (u_off, x_off) = high_price(2.0), high_price(0.0)
+    print(f"price > p_ref purchases: mean utility status 2 {u_on:.3f}, status 0 {u_off:.3f}; "
+          f"utility beyond quality {x_on:.3f} vs {x_off:.3f}")
+    assert x_off == pytest.approx(0.0, abs=1e-9)
+    assert x_on > 0.05 and u_on > u_off
+
+
+@pytest.mark.slow
+def test_disappointment_lowers_ratings_of_disappointing_purchases():
+    """I8 (c): with only disappointment on (η = 1), purchases whose value fell short of the
+    expectation are rated lower than with η = 0 (q̂ = q + λ(q − e) < q)."""
+    def low_ratings(eta):
+        r = []
+        for seed in range(3):
+            cfg = load_config(BASE, {"seed": seed, "n_ticks": 180,
+                                     "buyers.utility.eta": {"dist": "fixed", "value": eta},
+                                     "buyers.levers": {"rating_rate": {"dist": "fixed",
+                                                                       "value": 1.0}}})
+            _, rated = _purchases_with_ratings(cfg)
+            r += [v for p, v in rated if p["value"] < p["expectation"]]
+        assert r
+        return float(np.mean(r))
+
+    on, off = low_ratings(1.0), low_ratings(0.0)
+    print(f"mean rating of below-expectation purchases: eta 1 {on:.3f}, eta 0 {off:.3f}")
+    assert on < off
