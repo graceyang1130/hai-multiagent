@@ -25,7 +25,7 @@ REQUIRED: dict[str, set[str]] = {
     "intent": {"agent", "intent"},
     "end_warning": set(),
     "reward": {"agent", "reward"},
-    "invalid_decision": {"agent", "errors"},
+    "invalid_decision": {"agent", "action", "reason", "errors"},
 }
 
 

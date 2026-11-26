@@ -22,6 +22,8 @@ class MsgFields:
     value: float
     sentiment: float = 0.0
     recommend: bool | None = None
+    # The unit a claim, offer or offer reply is about (None for other messages).
+    unit_id: int | None = None
 
 
 @dataclass

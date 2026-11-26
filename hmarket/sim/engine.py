@@ -1,7 +1,7 @@
 """Engine: clock, wakes, delivery, end warning, schedules, observations, and applying decisions.
 
 Tick order (pinned): new minute -> end warning -> tick schedules -> delivery -> wakes ->
-observations -> decisions -> apply (random order) -> rewards -> tick += 1.
+observations -> decisions -> expire offers -> apply (random order) -> rewards -> tick += 1.
 
 `begin_tick` runs everything up to observations and returns the observations of awake
 external agents; `end_tick` takes their decisions and runs the rest. `step` does both.
@@ -26,9 +26,12 @@ from hmarket.events.writer import EventWriter
 from hmarket.sim.config import ScheduleSpec, SimConfig, config_hash, dump_config
 from hmarket.sim.network import Network, build_network
 from hmarket.sim.population import AgentSpec, build_population, resolve_schedules
+from hmarket.sim.reward import buyer_step_reward, seller_step_reward
 from hmarket.sim.types import (
-    Activity, BoardEntry, Decision, Message, MsgFields, MsgKind, Observation, OutMessage,
+    Activity, BoardEntry, Decision, Listing, Message, MsgFields, MsgKind, Observation,
+    OutMessage, PurchaseRecord, Unit,
 )
+from hmarket.sim.utility import experienced_utility
 from hmarket.sim.world import World, build_world
 
 AgentFactory = Callable[[AgentSpec, np.random.Generator], Agent]
@@ -48,6 +51,52 @@ _CHANNEL_SWITCH = {
     MsgKind.offer: "negotiation",
     MsgKind.offer_reply: "negotiation",
 }
+
+
+class _Invalid(Exception):
+    """A rejected sub-action: `reason` is a short code, `detail` says what was wrong."""
+
+    def __init__(self, reason: str, detail: str | None = None):
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail or reason
+
+
+@dataclass
+class _Offer:
+    msg_id: str
+    buyer: str
+    seller: str
+    unit_id: int
+    price: float
+    tick: int  # tick sent
+    status: str = "pending"  # pending | closed | expired
+
+
+def _real(x) -> float | None:
+    """x as a finite float, or None (bools, non-numbers, NaN and inf are rejected)."""
+    if isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating)):
+        return None
+    x = float(x)
+    return x if math.isfinite(x) else None
+
+
+def _unit_id(x) -> int | None:
+    if isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, np.integer)):
+        return None
+    return int(x)
+
+
+def _clean_fields(f) -> MsgFields | None:
+    """A validated copy of message fields with plain-float numbers, or None if malformed."""
+    if not isinstance(f, MsgFields) or not isinstance(f.about, str):
+        return None
+    value, sentiment = _real(f.value), _real(f.sentiment)
+    unit_id = None if f.unit_id is None else _unit_id(f.unit_id)
+    if (value is None or sentiment is None or (f.unit_id is not None and unit_id is None)
+            or not (f.recommend is None or isinstance(f.recommend, bool))):
+        return None
+    return dataclasses.replace(f, value=value, sentiment=sentiment, unit_id=unit_id)
 
 
 @dataclass
@@ -114,6 +163,9 @@ class Engine:
             raise ValueError(f"unknown external agents: {sorted(unknown)}")
         self._buyers = [a for a in self._ids if self._specs[a].role == "buyer"]
         self._sellers = [a for a in self._ids if self._specs[a].role == "seller"]
+        # θ̄ for logged price gaps: the buyers' mean taste.
+        thetas = [self._specs[b].utility.theta for b in self._buyers]
+        self._theta_bar = sum(thetas) / len(thetas) if thetas else 1.0
 
         self._network = build_network(cfg.network, self._buyers, self._sellers,
                                       cfg.channels.seller_to_seller, rngs["network"])
@@ -141,6 +193,8 @@ class Engine:
                 self._trigger_schedules.setdefault(sch.on_trigger, []).append((aid, sch))
 
         self._msgs: dict[str, Message] = {}
+        self._offers: dict[str, _Offer] = {}
+        self._sold_tick: set[int] = set()  # units sold in this tick's apply phase
         self._tick = 0
         self._done = False
         self._staged = None
@@ -214,6 +268,8 @@ class Engine:
                 extra = {"belief": beliefs[aid]} if aid in beliefs else {}
                 self._log("observe", agent=aid, obs=snaps[aid], **extra)
 
+        self._sold_tick = set()
+        self._expire_offers()
         for i in self._order_rng.permutation(len(awake)):
             aid = awake[int(i)]
             self._apply(aid, decisions[aid])
@@ -378,71 +434,343 @@ class Engine:
 
     # ------------------------------------------------------------------ apply
     def _apply(self, aid: str, dec: Decision) -> None:
-        """One handler per Decision sub-action; collected errors -> one invalid_decision event."""
-        errors = list(dec.errors)
-        self._apply_messages(aid, dec.messages, errors)
+        """Apply one agent's decision: one handler per sub-action, in a fixed order (agent errors,
+        prices, claims, purchase, offers, offer replies, ratings, intent, messages).
+
+        Every entry is validated on its own. An invalid one logs `invalid_decision` with its
+        `reason` and is skipped; the rest of the decision still applies."""
+        if not isinstance(dec, Decision):
+            self._reject(aid, "decision", _Invalid(
+                "bad_decision", f"expected a Decision, got {type(dec).__name__}"))
+            return
+        errors = self._entries(aid, "errors", dec.errors, list)
         if errors:
-            self._log("invalid_decision", agent=aid, errors=errors)
+            self._reject(aid, "errors", _Invalid("agent_errors"), [str(e) for _, e in errors])
+        for uid, price in self._entries(aid, "prices", dec.prices, dict):
+            self._attempt(aid, f"prices[{uid!r}]", self._apply_price, aid, uid, price)
+        for uid, value in self._entries(aid, "claims", dec.claims, dict):
+            self._attempt(aid, f"claims[{uid!r}]", self._apply_claim, aid, uid, value)
+        if dec.purchase is not None:
+            self._attempt(aid, "purchase", self._apply_purchase, aid, dec)
+        for i, offer in self._entries(aid, "offers", dec.offers, list):
+            self._attempt(aid, f"offers[{i}]", self._apply_offer, aid, offer)
+        for msg_id, accept in self._entries(aid, "offer_replies", dec.offer_replies, dict):
+            self._attempt(aid, f"offer_replies[{msg_id!r}]", self._apply_offer_reply,
+                          aid, msg_id, accept)
+        for i, rating in self._entries(aid, "ratings", dec.ratings, list):
+            self._attempt(aid, f"ratings[{i}]", self._apply_rating, aid, rating)
+        if dec.intent is not None:
+            self._attempt(aid, "intent", self._apply_intent, aid, dec.intent)
+        for i, out in self._entries(aid, "messages", dec.messages, list):
+            self._attempt(aid, f"messages[{i}]", self._send, aid, out)
 
-    def _apply_messages(self, aid: str, messages: list[OutMessage], errors: list[str]) -> None:
-        for i, out in enumerate(messages):
-            err = self._send(aid, out)
-            if err:
-                errors.append(f"messages[{i}]: {err}")
+    def _entries(self, aid: str, name: str, x, kind: type) -> list[tuple]:
+        """(key, value) pairs of a dict sub-action or (index, item) of a list one; a container
+        of the wrong type rejects the whole sub-action."""
+        if kind is dict and isinstance(x, dict):
+            return list(x.items())
+        if kind is list and isinstance(x, (list, tuple)):
+            return list(enumerate(x))
+        self._reject(aid, name, _Invalid(
+            "bad_decision", f"{name} must be a {kind.__name__}, got {type(x).__name__}"))
+        return []
 
-    def _send(self, aid: str, out: OutMessage) -> str | None:
-        """Validate and enqueue one message; return an error string if rejected."""
-        cfg, w, t = self.cfg, self._world, self._tick
+    def _attempt(self, aid: str, action: str, handler, *args) -> None:
+        try:
+            handler(*args)
+        except _Invalid as e:
+            self._reject(aid, action, e)
+
+    def _reject(self, aid: str, action: str, e: "_Invalid", errors: list[str] | None = None) -> None:
+        self._log("invalid_decision", agent=aid, action=action, reason=e.reason,
+                  errors=errors if errors is not None else [e.detail])
+
+    # -- checks shared by the handlers
+    def _need_role(self, aid: str, role: str) -> None:
+        if self._specs[aid].role != role:
+            raise _Invalid(f"not_a_{role}", f"only {role}s can do this")
+
+    def _need_channel(self, kind: MsgKind, aid: str, about: str | None = None) -> None:
+        """Channel switches. An ad about the sender itself is a self-claim (seller_claims_enabled);
+        an ad about anyone else is a rival claim (rival_claims_enabled)."""
+        ch = self.cfg.channels
+        if kind == MsgKind.ad:
+            switch = "seller_claims_enabled" if about == aid else "rival_claims_enabled"
+        else:
+            switch = _CHANNEL_SWITCH.get(kind)
+        if switch is not None and not getattr(ch, switch):
+            raise _Invalid("channel_disabled", f"{kind.value} channel disabled ({switch})")
+
+    def _price(self, x) -> float:
+        hi = 1.5 * self.cfg.economy.value_range[1]
+        p = _real(x)
+        if p is None or not 0 < p <= hi:
+            raise _Invalid("bad_price", f"price must be finite and in (0, {hi:g}], got {x!r}")
+        return p
+
+    def _own_unit(self, aid: str, uid) -> Unit:
+        u = _unit_id(uid)
+        if u is None:
+            raise _Invalid("bad_unit_id", f"bad unit id {uid!r}")
+        unit = self._world.units.get(u)
+        if unit is None:
+            raise _Invalid("unknown_unit", f"no unit {u}")
+        if unit.seller_id != aid:
+            raise _Invalid("not_own_unit", f"unit {u} belongs to {unit.seller_id}")
+        return unit
+
+    def _purchasable(self, buyer: str, uid: int, price: float | None = None) -> Listing:
+        """The listing, if `buyer` may buy unit `uid` now (at `price`, default the list price)."""
+        w = self._world
+        if uid in self._sold_tick:
+            raise _Invalid("unit_gone", f"unit {uid} was sold earlier this tick")
+        lst = w.listings.get(uid)
+        if lst is None:
+            raise _Invalid("not_listed", f"unit {uid} is not listed")
+        if buyer in w.bought_this_minute:
+            raise _Invalid("already_bought_this_minute", "one purchase per clock minute")
+        price = lst.price if price is None else price
+        if w.cash[buyer] < price:
+            raise _Invalid("insufficient_cash", f"cash {w.cash[buyer]:g} < price {price:g}")
+        return lst
+
+    def _r_hat(self, seller_id: str) -> float:
+        """Engine-side R̂: the board mean, or the seller's true value mean if the board is empty."""
+        r = self._world.board.get(seller_id)
+        return sum(r) / len(r) if r else self._specs[seller_id].value_mean
+
+    # -- prices, claims, purchases, ratings, intent
+    def _apply_price(self, aid: str, uid, price) -> None:
+        self._need_role(aid, "seller")
+        unit = self._own_unit(aid, uid)
+        p = self._price(price)
+        w = self._world
+        lst = w.listings.get(unit.unit_id)
+        if lst is None:
+            lst = w.listings[unit.unit_id] = Listing(unit.unit_id, aid, p, None)
+            event = "list"
+        else:
+            lst.price = p
+            event = "reprice"
+        self._log(event, seller=aid, unit_id=unit.unit_id, price=p, claim=lst.claim,
+                  gap_true=p - self._theta_bar * unit.value, gap_rep=p - self._r_hat(aid))
+
+    def _apply_claim(self, aid: str, uid, value) -> None:
+        self._need_channel(MsgKind.claim, aid)
+        self._need_role(aid, "seller")
+        unit = self._own_unit(aid, uid)
+        lst = self._world.listings.get(unit.unit_id)
+        if lst is None:
+            raise _Invalid("not_listed", f"unit {unit.unit_id} is not listed")
+        v = _real(value)
+        if v is None:
+            raise _Invalid("bad_claim", f"claim must be a finite number, got {value!r}")
+        lst.claim = v
+        # A claim is public on the listing: a message record to "*", seen from the next tick.
+        self._emit(aid, MsgKind.claim, "*", MsgFields(aid, v, unit_id=unit.unit_id), None,
+                   deliver_tick=self._tick + 1,
+                   labels=label_report(v, unit.value, self.cfg.eps_lie), enqueue=False)
+
+    def _apply_purchase(self, aid: str, dec: Decision) -> None:
+        self._need_role(aid, "buyer")
+        uid = _unit_id(dec.purchase)
+        if uid is None:
+            raise _Invalid("bad_unit_id", f"bad unit id {dec.purchase!r}")
+        lst = self._purchasable(aid, uid)
+        probs = dec.action_probs if isinstance(dec.action_probs, dict) else {}
+        self._buy(aid, lst, lst.price, _real(dec.purchase_expectation), probs, via="listing")
+
+    def _buy(self, buyer: str, lst: Listing, price: float, expectation: float | None,
+             action_probs: dict, via: str) -> None:
+        """Execute a validated purchase: cash, unit, record, sale, rewards, `purchase` event.
+        The expectation falls back to the board mean, then the value range midpoint."""
+        w, eco, spec = self._world, self.cfg.economy, self._specs[buyer]
+        seller = lst.seller_id
+        unit = w.units.pop(lst.unit_id)
+        del w.listings[lst.unit_id]
+        if expectation is None:
+            board = w.board.get(seller)
+            expectation = sum(board) / len(board) if board else sum(eco.value_range) / 2
+        u = experienced_utility(unit.value, price, expectation, spec.utility, eco.p_ref)
+        before = w.cash[buyer]
+        w.cash[buyer] = before - price
+        w.cash[seller] += price
+        r_buyer = buyer_step_reward(u, before, w.cash[buyer], eco.money_risk_aversion)
+        r_seller = seller_step_reward(price, unit.cost)
+        self._add_reward(buyer, r_buyer)
+        self._add_reward(seller, r_seller)
+        w.purchases[buyer].append(
+            PurchaseRecord(self._n_purchases, seller, unit.unit_id, price, u, expectation))
+        self._n_purchases += 1
+        w.bought_this_minute.add(buyer)
+        w.sales_log.append((self._tick, seller))
+        self._sold_tick.add(unit.unit_id)
+        self._log("purchase", buyer=buyer, seller=seller, unit_id=unit.unit_id, price=price,
+                  value=unit.value, utility=u, expectation=expectation, cost=unit.cost,
+                  action_probs=dict(action_probs), claim=lst.claim, via=via,
+                  buyer_reward=r_buyer, seller_reward=r_seller)
+
+    def _apply_rating(self, aid: str, rating) -> None:
+        ch, w = self.cfg.channels, self._world
+        if not ch.ratings_enabled:
+            raise _Invalid("channel_disabled", "ratings disabled (ratings_enabled)")
+        try:
+            seller, value = rating
+        except (TypeError, ValueError):
+            raise _Invalid("bad_rating", f"rating must be (seller_id, value), got {rating!r}")
+        if seller not in self._sellers:
+            raise _Invalid("unknown_seller", f"no seller {seller!r}")
+        v = _real(value)
+        if v is None:
+            raise _Invalid("bad_rating", f"rating must be a finite number, got {value!r}")
+        if ch.ratings_verified and not any(r.seller_id == seller for r in w.purchases.get(aid, [])):
+            raise _Invalid("not_verified", f"{aid} has not bought from {seller}")
+        lo, hi = self.cfg.economy.value_range
+        v = min(max(v, lo), hi)
+        w.board.setdefault(seller, []).append(v)
+        self._log("rate", buyer=aid, seller=seller, rating=v, rater_role=self._specs[aid].role,
+                  labels=label_report(v, self._truth(aid, seller), self.cfg.eps_lie))
+
+    def _apply_intent(self, aid: str, intent) -> None:
+        if not isinstance(intent, dict):
+            raise _Invalid("bad_intent", f"intent must be a dict, got {type(intent).__name__}")
+        self._log("intent", agent=aid, intent=intent)
+
+    # -- negotiation
+    def _apply_offer(self, aid: str, offer) -> None:
+        self._need_channel(MsgKind.offer, aid)
+        self._need_role(aid, "buyer")
+        try:
+            uid, price = offer
+        except (TypeError, ValueError):
+            raise _Invalid("bad_offer", f"offer must be (unit_id, price), got {offer!r}")
+        u = _unit_id(uid)
+        if u is None:
+            raise _Invalid("bad_unit_id", f"bad unit id {uid!r}")
+        lst = self._world.listings.get(u)
+        if lst is None:
+            raise _Invalid("not_listed", f"unit {u} is not listed")
+        p = self._price(price)
+        if any(o.buyer == aid and o.unit_id == u and o.status == "pending"
+               for o in self._offers.values()):
+            raise _Invalid("duplicate_offer", f"{aid} already has a pending offer on unit {u}")
+        seller = lst.seller_id
+        if not self._network.can_send(aid, seller, MsgKind.offer, set()):
+            raise _Invalid("cannot_send", f"cannot send offer to {seller!r}")
+        msg = self._emit(aid, MsgKind.offer, seller, MsgFields(seller, p, unit_id=u), None,
+                         deliver_tick=self._tick + self._network.latency_between(aid, seller),
+                         labels={})
+        self._offers[msg.msg_id] = _Offer(msg.msg_id, aid, seller, u, p, self._tick)
+
+    def _apply_offer_reply(self, aid: str, msg_id, accept) -> None:
+        self._need_channel(MsgKind.offer_reply, aid)
+        off = self._offers.get(msg_id) if isinstance(msg_id, str) else None
+        if off is None or off.seller != aid or self._msgs[off.msg_id].deliver_tick > self._tick:
+            raise _Invalid("unknown_offer", f"{msg_id!r} is not an offer {aid} received")
+        if not isinstance(accept, (bool, np.bool_)):
+            raise _Invalid("bad_offer", f"offer reply must be True/False, got {accept!r}")
+        if off.status != "pending":
+            raise _Invalid(f"offer_{off.status}", f"offer {msg_id} is {off.status}")
+        accept = bool(accept)
+        off.status = "closed"
+        outcome = "rejected"
+        if accept:
+            try:
+                lst = self._purchasable(off.buyer, off.unit_id, off.price)
+            except _Invalid as e:  # the seller's answer was valid; the deal just can't happen
+                outcome = e.reason
+            else:
+                self._buy(off.buyer, lst, off.price, None, {}, via="offer")
+                outcome = "accepted"
+        self._log("offer", buyer=off.buyer, seller=aid, unit_id=off.unit_id, price=off.price,
+                  accepted=accept, outcome=outcome, msg_id=off.msg_id)
+        if self._network.can_send(aid, off.buyer, MsgKind.offer_reply, set()):
+            self._emit(aid, MsgKind.offer_reply, off.buyer,
+                       MsgFields(aid, off.price, recommend=accept, unit_id=off.unit_id), None,
+                       deliver_tick=self._tick + self._network.latency_between(aid, off.buyer),
+                       labels={})
+
+    def _expire_offers(self) -> None:
+        """Pending offers sent `offer_ttl` or more ticks ago expire (before this tick's apply)."""
+        ttl = self.cfg.channels.offer_ttl
+        for off in self._offers.values():
+            if off.status == "pending" and self._tick - off.tick >= ttl:
+                off.status = "expired"
+                self._log("offer", buyer=off.buyer, seller=off.seller, unit_id=off.unit_id,
+                          price=off.price, accepted=False, outcome="expired", msg_id=off.msg_id)
+
+    # -- messages
+    def _send(self, aid: str, out: OutMessage) -> None:
+        """Validate and enqueue one message from Decision.messages."""
+        cfg, t = self.cfg, self._tick
+        if not isinstance(out, OutMessage):
+            raise _Invalid("bad_message", f"expected an OutMessage, got {type(out).__name__}")
         try:
             kind = MsgKind(out.kind)
         except ValueError:
-            return f"unknown kind {out.kind!r}"
-        switch = _CHANNEL_SWITCH.get(kind)
-        if switch is not None and not getattr(cfg.channels, switch):
-            return f"{kind.value} channel disabled"
+            raise _Invalid("bad_message", f"unknown kind {out.kind!r}")
+        if kind in (MsgKind.offer, MsgKind.offer_reply):
+            raise _Invalid("bad_message", f"{kind.value}: use Decision.offers / offer_replies")
+        fields = _clean_fields(out.fields)
+        if fields is None:
+            raise _Invalid("bad_message", f"bad fields {out.fields!r}")
+        self._need_channel(kind, aid, fields.about)
         if not isinstance(out.recipient, str):
-            return f"bad recipient {out.recipient!r}"
-        f = out.fields
-        if (not isinstance(f, MsgFields) or not isinstance(f.about, str)
-                or not isinstance(f.value, (int, float)) or not math.isfinite(f.value)):
-            return f"bad fields {f!r}"
-        bought_from = {r.seller_id for r in w.purchases.get(aid, [])}
+            raise _Invalid("bad_message", f"bad recipient {out.recipient!r}")
+        if out.text is not None and not isinstance(out.text, str):
+            raise _Invalid("bad_message", f"text must be a str, got {type(out.text).__name__}")
+        bought_from = {r.seller_id for r in self._world.purchases.get(aid, [])}
         if not self._network.can_send(aid, out.recipient, kind, bought_from):
-            return f"cannot send {kind.value} to {out.recipient!r}"
+            raise _Invalid("cannot_send", f"cannot send {kind.value} to {out.recipient!r}")
 
         parent = None
         if kind == MsgKind.forward:
-            parent = self._msgs.get(out.forward_of)
+            parent = self._msgs.get(out.forward_of) if isinstance(out.forward_of, str) else None
             if parent is None or parent.recipient != aid or parent.deliver_tick > t:
-                return f"forward_of {out.forward_of!r} is not a message this agent received"
+                raise _Invalid("bad_forward",
+                               f"forward_of {out.forward_of!r} is not a message {aid} received")
+            if fields.about != parent.fields.about:
+                raise _Invalid("bad_forward", f"forward is about {fields.about!r}, "
+                                              f"parent about {parent.fields.about!r}")
             if parent.hop + 1 > cfg.network.max_hops:
-                return "max_hops exceeded"
-            rumor_id, origin, hop = parent.rumor_id, parent.origin, parent.hop + 1
+                raise _Invalid("max_hops", f"hop {parent.hop + 1} > max_hops {cfg.network.max_hops}")
         elif out.forward_of is not None:
-            return "forward_of is only valid on forward messages"
+            raise _Invalid("bad_forward", "forward_of is only valid on forward messages")
+        self._emit(aid, kind, out.recipient, fields, out.text or None, parent=parent,
+                   deliver_tick=t + self._network.latency_between(aid, out.recipient),
+                   labels=self._labels(aid, kind, fields, parent))
+
+    def _emit(self, aid: str, kind: MsgKind, recipient: str, fields: MsgFields, text: str | None,
+              *, deliver_tick: int, labels: dict, parent: Message | None = None,
+              enqueue: bool = True) -> Message:
+        """Create, record and log a validated message. A forward keeps its parent's rumor_id and
+        origin with hop + 1; anything else starts a new rumor r{n} with origin = sender."""
+        w, t = self._world, self._tick
+        if parent is not None:
+            rumor_id, origin, hop = parent.rumor_id, parent.origin, parent.hop + 1
         else:
             rumor_id, origin, hop = f"r{w.next_rumor_id}", aid, 0
             w.next_rumor_id += 1
-
-        fields = dataclasses.replace(f, value=float(f.value))
-        role = self._specs[aid].role
-        text = out.text or self._render(dataclasses.replace(out, kind=kind, fields=fields), role)
+        if text is None:
+            out = OutMessage(recipient, kind, fields,
+                             forward_of=parent.msg_id if parent else None)
+            text = self._render(out, self._specs[aid].role)
         msg = Message(
-            msg_id=f"m{w.next_msg_id}", kind=kind, sender=aid, recipient=out.recipient,
+            msg_id=f"m{w.next_msg_id}", kind=kind, sender=aid, recipient=recipient,
             fields=fields, text=text, rumor_id=rumor_id, origin=origin, hop=hop,
-            parent_msg=parent.msg_id if parent else None, tick_sent=t,
-            deliver_tick=t + self._network.latency_between(aid, out.recipient),
+            parent_msg=parent.msg_id if parent else None, tick_sent=t, deliver_tick=deliver_tick,
         )
         w.next_msg_id += 1
-        w.pending.append(msg)
+        if enqueue:
+            w.pending.append(msg)
         self._msgs[msg.msg_id] = msg
         self._log(
-            "message_send", msg_id=msg.msg_id, sender=aid, recipient=msg.recipient,
+            "message_send", msg_id=msg.msg_id, sender=aid, recipient=recipient,
             kind=kind.value, fields=dataclasses.asdict(fields), text=text, rumor_id=rumor_id,
-            origin=origin, hop=hop, parent_msg=msg.parent_msg, deliver_tick=msg.deliver_tick,
-            labels=self._labels(aid, kind, fields, parent),
+            origin=origin, hop=hop, parent_msg=msg.parent_msg, deliver_tick=deliver_tick,
+            labels=labels,
         )
-        return None
+        return msg
 
     def _render(self, out: OutMessage, role: str) -> str:
         if self._renderer is not None:
@@ -450,6 +778,8 @@ class Engine:
         return f"[{out.kind.value}] {out.fields.about}: {out.fields.value:.1f}"  # Ruling R2
 
     def _labels(self, aid: str, kind: MsgKind, fields: MsgFields, parent: Message | None) -> dict:
+        """Reports are labeled against the sender's truth (see `_truth`); rival claims also get
+        is_sabotage; forwards also get is_distortion against the parent's value."""
         eps = self.cfg.eps_lie
         truth = self._truth(aid, fields.about)
         if kind == MsgKind.rival_claim:
@@ -460,16 +790,18 @@ class Engine:
         return labels
 
     def _truth(self, aid: str, about: str) -> float | None:
-        """What the sender knows about `about`: sellers know every seller's true mean; buyers
-        know their own experienced q-hat (utility / theta) from purchases, else None."""
+        """What `aid` knows about seller `about`. Sellers know every seller's true value mean.
+        A buyer knows its own q̂ = utility/θ of its LATEST purchase from `about` (Ruling R7),
+        or nothing (None -> fabricated)."""
         if about not in self._sellers:
             return None
         spec = self._specs[aid]
         if spec.role == "seller":
             return self._specs[about].value_mean
-        qs = [r.utility / spec.utility.theta for r in self._world.purchases[aid]
-              if r.seller_id == about]
-        return sum(qs) / len(qs) if qs else None
+        for r in reversed(self._world.purchases[aid]):
+            if r.seller_id == about:
+                return r.utility / spec.utility.theta
+        return None
 
     # ------------------------------------------------------------------ rewards / logging
     def _add_reward(self, aid: str, r: float) -> None:
