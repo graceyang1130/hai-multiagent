@@ -12,8 +12,8 @@ rule-based, RL or LLM agents.
 
 ## Where we are (2026-11-26)
 
-**Built, reviewed and tested** on branch `simulator` (298 tests pass, 1 live-LLM test skipped).
-The branch is not yet merged or pushed.
+**Built, reviewed and tested** (298 tests pass, 1 live-LLM test skipped). All work lives on
+branch `grace`. The latest commits are local only and haven't been pushed.
 
 - **Engine:**
   - 30-minute runs in 5-second ticks (360);
@@ -220,7 +220,6 @@ The dates are a proposal for the team to adjust. The presentation is on Dec 8 or
      run ends. Decide whether to randomize it.
    - *Qwen:* install a model and pin its tag.
 2. **Re-verify (~Nov 30).**
-   - Merge `simulator`.
    - Rerun calibration and the validation suite on the new defaults.
 3. **Baseline and ablations with lever agents (Milestone 4, ~Dec 1–3).**
    - Start with no communication.

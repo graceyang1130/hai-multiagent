@@ -152,10 +152,12 @@ tests/                    pytest suite; -m slow = validation scenarios, -m llm =
 
 ## Status
 
+Work branch: **`grace`** (all work lives here; `main` holds only the initial commit).
+
 - 2026-11-25: Lit review done (`docs/lit-notes.md`); team chose **simulator first**. Design:
   `docs/superpowers/specs/2026-11-25-market-simulator-design.md` (5 s ticks, 360 per run, one
   purchase per buyer per minute, single good); plan `docs/superpowers/plans/2026-11-25-market-simulator.md`.
-- 2026-11-26: **Simulator built and reviewed** on branch `simulator` (plan Tasks 1-18, then a
+- 2026-11-26: **Simulator built and reviewed** (plan Tasks 1-18, then a
   whole-branch review fix wave): engine, lever agents, event log + labels, metrics, benchmarks,
   LLM client/agent wrapper, PettingZoo env, transition dataset (obs, encoded actions, action
   probabilities), LHS sweeps with held-out tags, calibration. Usage in `README.md`.
