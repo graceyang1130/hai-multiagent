@@ -155,16 +155,42 @@ def test_message_latency(tmp_path):
     msg = OutMessage(nb, MsgKind.gossip, MsgFields("s0", 12.0), text="s0 is great")
     make, store = scripted_factory({"b00": {send_at: Decision(messages=[msg])}})
     _, _, events = run_logged(cfg, tmp_path / "e.jsonl", make)
-    arrivals = [t for t, o in enumerate(store[nb].seen) for m in o.inbox if m.sender == "b00"]
-    assert arrivals == [send_at + lat]
-    got = next(m for o in store[nb].seen for m in o.inbox)
-    assert got.text == "s0 is great" and got.fields.value == 12.0 and got.hop == 0
-    assert got.origin == "b00" and got.parent_msg is None and got.tick_sent == send_at
+    # Latency is checked on the engine's log; agent copies carry no ticks (R6).
     send = next(e for e in events if e["type"] == "message_send")
     deliver = next(e for e in events if e["type"] == "message_deliver")
     assert send["tick"] == send_at and send["deliver_tick"] == send_at + lat
     assert deliver["tick"] == send_at + lat and deliver["msg_id"] == send["msg_id"]
+    assert deliver["recipient"] == nb
+    got = next(m for o in store[nb].seen for m in o.inbox)
+    assert got.msg_id == send["msg_id"] and got.text == "s0 is great"
+    assert got.fields.value == 12.0 and got.hop == 0
+    assert got.origin == "b00" and got.parent_msg is None
     assert send["labels"]["is_fabricated"] is True  # b00 never bought from s0
+
+
+def test_observations_never_expose_ticks(tmp_path):
+    cfg = awake_cfg(n_ticks=60)
+    store = {}
+
+    class RecordingChatty(ChattyAgent):
+        def __init__(self, spec, rng):
+            super().__init__(spec, rng)
+            self.seen = []
+            store[spec.agent_id] = self
+
+        def act(self, obs):
+            self.seen.append(obs)
+            return super().act(obs)
+
+    _, _, events = run_logged(cfg, tmp_path / "e.jsonl", RecordingChatty)
+    msgs = [m for a in store.values() for o in a.seen for m in o.inbox]
+    assert msgs, "expected some delivered messages"
+    assert all(m.tick_sent == -1 and m.deliver_tick == -1 for m in msgs)
+    logged = [m for e in events if e["type"] == "observe" for m in e["obs"]["inbox"]]
+    assert len(logged) == len(msgs)
+    assert all(m["tick_sent"] == -1 and m["deliver_tick"] == -1 for m in logged)
+    # The engine's own log keeps the true ticks.
+    assert any(e["deliver_tick"] > 0 for e in events if e["type"] == "message_send")
 
 
 def test_forward_keeps_rumor_and_increments_hop(tmp_path):

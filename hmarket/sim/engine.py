@@ -332,7 +332,10 @@ class Engine:
 
     def _observe(self, aid: str, board: dict[str, BoardEntry],
                  activity: dict[str, Activity]) -> Observation:
-        """Builds and returns a deep copy (agents can't mutate the world); consumes flags + inbox."""
+        """Builds and returns a deep copy (agents can't mutate the world); consumes flags + inbox.
+
+        Inbox copies have tick_sent and deliver_tick redacted to -1 (Ruling R6): agents never
+        learn the clock. The event log keeps the true ticks."""
         w, spec = self._world, self._specs[aid]
         flags = w.heard_flags[aid]
         new_minute, end_warning = flags["new_minute"], flags["end_warning"]
@@ -363,7 +366,10 @@ class Engine:
                 own_sales=self._own_sales(aid),
                 reach=list(self._network.reach[aid]),
             )
-        return copy.deepcopy(obs)
+        obs = copy.deepcopy(obs)
+        for m in obs.inbox:
+            m.tick_sent = m.deliver_tick = -1
+        return obs
 
     def _own_sales(self, seller_id: str) -> list[tuple[int, float]]:
         """(unit_id, price) of this seller's sales, in purchase order."""
