@@ -25,7 +25,8 @@ def make_agent(spec: AgentSpec, rng: np.random.Generator, cfg: SimConfig, llm_cl
         if llm_client is None:
             raise ValueError(f"{spec.agent_id} is an llm agent but no llm_client was given")
         return LLMAgent(spec, rng, llm_client, value_range=eco.value_range,
-                        channels=cfg.channels, end_warning_minutes=cfg.end_warning_minutes)
+                        channels=cfg.channels, end_warning_minutes=cfg.end_warning_minutes,
+                        money_risk_aversion=eco.money_risk_aversion, endowment=eco.endowment)
     if spec.kind != "lever":
         raise ValueError(f"unknown agent kind {spec.kind!r} for {spec.agent_id}")
     if spec.role == "buyer":

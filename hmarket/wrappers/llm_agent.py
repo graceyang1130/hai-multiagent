@@ -71,7 +71,22 @@ def _schema_text() -> str:
             'For a forward, add "forward_of": the id of the message you pass on.')
 
 
-def _buyer_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
+def _money_text(a: float, endowment: float) -> str:
+    """What money left at the close is worth, from the reward V(m) = (1 − e^(−a·m))/a: an extra
+    unit of money adds V'(m) = e^(−a·m), shown at no money, half the endowment and the endowment."""
+    if a == 0:
+        return ("The money you have left when the market closes also counts: each unit of money "
+                "left is worth 1 to you, so paying a price costs you exactly that price.")
+    pts = [0.0, endowment / 2, endowment]
+    vals = [f"{math.exp(-a * m):.2f} when you have {m:g}" for m in pts]
+    return ("The money you have left when the market closes also counts, but each extra unit "
+            "of money is worth less the more money you have: one more unit of money is worth "
+            f"{', '.join(vals[:-1])} and {vals[-1]}, and no amount of money is worth more than "
+            f"{1 / a:g} to you in total. So the more cash you hold, the less a price costs you.")
+
+
+def _buyer_rules(ch: ChannelConfig, lo: float, hi: float, a: float = 0.01,
+                 endowment: float = 100.0) -> str:
     if not ch.ratings_enabled:
         ratings = "- Ratings are disabled.\n"
     else:
@@ -85,10 +100,9 @@ def _buyer_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
         "false.\n"
         "- Buying: choose one listed unit by its unit_id. You can buy at most one unit per "
         "minute, and you cannot spend more cash than you have. You may also buy nothing.\n"
-        "- Your payoff: every unit you buy is worth its quality to you. The money you have left "
-        "when the market closes also counts, but each extra unit of money is worth a little "
-        "less the more money you have. Buying nothing is worth 0, so paying more than a unit "
-        "is worth to you lowers your payoff.\n"
+        "- Your payoff: every unit you buy is worth its quality to you. " + _money_text(
+            a, endowment) + " Buying nothing is worth 0, so paying more than a unit is worth "
+        "to you lowers your payoff.\n"
         + ratings +
         "- Messages (each needs to, kind, about, value and text):\n"
         "  - gossip: tell one of your neighbors (buyers you know) about a seller;\n"
@@ -138,15 +152,18 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
                  value_range: tuple[float, float] = (0.0, 20.0),
                  notes: list[str] | None = None,
                  heard: list[tuple[str, str, str]] | None = None,
-                 theta: float = 1.0) -> list[dict]:
+                 theta: float = 1.0, money_risk_aversion: float = 0.01,
+                 endowment: float = 100.0) -> list[dict]:
     """System prompt (role rules, payoff, "you cannot see the clock", reply schema) and user
     prompt (the observation as text). `channels` None means every channel is on. `notes` (the
     agent's earlier plans) and `heard` (earlier inbox lines as (msg_id, sender, text)) are its
     private memory, oldest first (Ruling R20). `theta` is the buyer's taste: its purchase
-    history shows quality q = utility/θ, the scale of claims, ratings and labels (Ruling R7)."""
+    history shows quality q = utility/θ, the scale of claims, ratings and labels (Ruling R7).
+    `money_risk_aversion` and `endowment` (cfg.economy) set the buyer's stated value of money."""
     ch = channels if channels is not None else ChannelConfig()
     lo, hi = value_range
-    rules = (_buyer_rules if role == "buyer" else _seller_rules)(ch, lo, hi)
+    rules = (_buyer_rules(ch, lo, hi, money_risk_aversion, endowment) if role == "buyer"
+             else _seller_rules(ch, lo, hi))
     intro = f"You are {obs.agent_id}, a {role} in a small online market."
     closing = (" and when the market is about to close" if end_warning_minutes is not None
                else "")
@@ -480,9 +497,11 @@ class LLMAgent(BaseAgent):
     def __init__(self, spec: AgentSpec, rng: np.random.Generator, client: LLMClient,
                  persona: str = "", value_range: tuple[float, float] = (0, 20), *,
                  channels: ChannelConfig | None = None,
-                 end_warning_minutes: int | None = None):
+                 end_warning_minutes: int | None = None,
+                 money_risk_aversion: float = 0.01, endowment: float = 100.0):
         super().__init__(spec, rng)
         self.client = client
+        self.money_risk_aversion, self.endowment = float(money_risk_aversion), float(endowment)
         self.persona = persona
         self.value_range = (float(value_range[0]), float(value_range[1]))
         self.channels = channels
@@ -499,6 +518,8 @@ class LLMAgent(BaseAgent):
                               end_warning_minutes=self.end_warning_minutes,
                               value_range=self.value_range,
                               notes=list(self._plans), theta=self.theta,
+                              money_risk_aversion=self.money_risk_aversion,
+                              endowment=self.endowment,
                               heard=[(m.msg_id, m.sender, m.text) for m in self._heard])
         known = list(self._heard)
         self._heard.extend(obs.inbox)

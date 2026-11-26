@@ -108,7 +108,9 @@ class LLMRenderer:
 
     The content stays controlled: the prompt states the fields, the LLM only words them. On a
     client error, an empty reply, or a listing's claim record (recipient "*", which nobody reads as
-a message) the `fallback` renderer is used, and only then is `rng` drawn."""
+    a message) the `fallback` renderer is used, and only then is `rng` drawn. Fallbacks after a
+    call (error or empty reply, not claim records) are counted in the client's
+    `usage.render_fallbacks`, which run_simulation writes to llm_usage.json."""
 
     def __init__(self, client, fallback: Renderer):
         self.client = client
@@ -135,4 +137,9 @@ a message) the `fallback` renderer is used, and only then is `rng` drawn."""
             text = ""
         lines = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
         line = lines[0].strip("\"'“”").strip() if lines else ""
-        return line or self.fallback.render(msg, sender_role, rng)
+        if line:
+            return line
+        usage = getattr(self.client, "usage", None)
+        if usage is not None:
+            usage.render_fallbacks += 1
+        return self.fallback.render(msg, sender_role, rng)

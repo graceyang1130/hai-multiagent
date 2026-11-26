@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,7 @@ class UsageLog:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cache_hits: int = 0
+    render_fallbacks: int = 0  # LLMRenderer messages that fell back to the template
 
     def record(self, prompt_tokens: int, completion_tokens: int, cached: bool) -> None:
         self.calls += 1
@@ -44,6 +46,7 @@ class UsageLog:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "cache_hits": self.cache_hits,
+            "render_fallbacks": self.render_fallbacks,
         }
 
 
@@ -72,11 +75,37 @@ class OpenAICompatClient:
         )
 
     def _key(self, messages: list[dict], json_mode: bool) -> str:
+        """Everything that changes the reply: server, model, sampling and the request."""
+        c = self.cfg
         payload = json.dumps(
-            [self.cfg.model, messages, self.cfg.temperature, self.cfg.seed, json_mode],
+            [c.base_url, c.model, messages, c.temperature, c.seed, c.max_tokens, json_mode],
             sort_keys=True, ensure_ascii=False,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _read_cache(self, path: Path) -> LLMResponse | None:
+        """The cached response, or None (a miss) if the entry is absent or unreadable."""
+        try:
+            d = json.loads(path.read_text())
+            return LLMResponse(cached=True, **{k: d[k] for k in (
+                "text", "prompt_tokens", "completion_tokens", "model")})
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _write_cache(self, path: Path, resp: LLMResponse) -> None:
+        """Atomic: a temp file in the cache dir, then os.replace, so readers never see a
+        partial entry."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"text": resp.text, "prompt_tokens": resp.prompt_tokens,
+                           "completion_tokens": resp.completion_tokens, "model": resp.model}, f)
+            os.replace(tmp, path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
 
     def _create(self, kwargs: dict):
         """One API call with retries on connection errors and 5xx."""
@@ -90,10 +119,8 @@ class OpenAICompatClient:
 
     def chat(self, messages: list[dict], json_mode: bool = False) -> LLMResponse:
         path = self._cache_dir / f"{self._key(messages, json_mode)}.json"
-        if path.exists():
-            d = json.loads(path.read_text())
-            resp = LLMResponse(cached=True, **{k: d[k] for k in (
-                "text", "prompt_tokens", "completion_tokens", "model")})
+        resp = self._read_cache(path)
+        if resp is not None:
             self.usage.record(resp.prompt_tokens, resp.completion_tokens, True)
             return resp
         kwargs = dict(
@@ -120,11 +147,7 @@ class OpenAICompatClient:
             model=self.cfg.model,
             cached=False,
         )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
-            "text": resp.text, "prompt_tokens": resp.prompt_tokens,
-            "completion_tokens": resp.completion_tokens, "model": resp.model,
-        }))
+        self._write_cache(path, resp)
         self.usage.record(resp.prompt_tokens, resp.completion_tokens, False)
         return resp
 

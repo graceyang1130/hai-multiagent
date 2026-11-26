@@ -328,6 +328,15 @@ def test_llm_renderer_fallback():
         r = LLMRenderer(client, TemplateRenderer())
         assert r.render(out, "buyer", np.random.default_rng(4)) == tpl
 
+    # M8: fallbacks are counted in the client's UsageLog (claim records are not fallbacks).
+    for client in (FakeLLMClient([""]), FakeLLMClient(["ok then"])):
+        r = LLMRenderer(client, TemplateRenderer())
+        r.render(out, "buyer", np.random.default_rng(4))
+        r.render(OutMessage("*", MsgKind.claim, MsgFields("s2", 9.0, unit_id=3)), "seller",
+                 np.random.default_rng(4))
+        assert client.usage.render_fallbacks == (1 if client.responses == [""] else 0)
+        assert client.usage.to_dict()["render_fallbacks"] == client.usage.render_fallbacks
+
     fake = FakeLLMClient(['  "s2 was pretty decent, like an 8.5."  \nSecond line'])
     text = LLMRenderer(fake, TemplateRenderer()).render(out, "buyer", np.random.default_rng(4))
     assert text == "s2 was pretty decent, like an 8.5."
@@ -522,3 +531,25 @@ def test_forward_of_remembered_message():
     no_about = agent.act(buyer_obs(inbox=[]))  # value given, about from the parent
     assert no_about.messages == [OutMessage("b02", MsgKind.forward, MsgFields("s1", 9.0),
                                             text="s1 is fine", forward_of="m7")]
+
+
+# ---------------------------------------------------------------- final fix wave (D2)
+def test_buyer_prompt_states_money_value_from_config():
+    """D2: the payoff text gives the marginal value of money computed from money_risk_aversion
+    a (V(m) = (1 − e^(−a·m))/a, V'(m) = e^(−a·m)), not a vague "a little less"."""
+    import math as _m
+    sys_ = build_prompt(buyer_obs(), "buyer", "", money_risk_aversion=0.01,
+                        endowment=100.0)[0]["content"]
+    assert "a little less" not in sys_
+    for m in (0.0, 50.0, 100.0):
+        assert f"{_m.exp(-0.01 * m):.2f}" in sys_
+    linear = build_prompt(buyer_obs(), "buyer", "", money_risk_aversion=0.0)[0]["content"]
+    assert "worth 1 to you" in linear and "0.37" not in linear
+    # The agent takes a and the endowment from the run config.
+    cfg = SimConfig()
+    cfg.economy.money_risk_aversion, cfg.economy.endowment = 0.02, 50.0
+    agent = make_agent(AgentSpec("b00", "buyer", "llm", {"activity": 1.0}, None,
+                                 utility=BuyerUtility(1.0)), np.random.default_rng(0), cfg,
+                       fake := FakeLLMClient(["{}"]))
+    agent.act(buyer_obs())
+    assert f"{_m.exp(-0.02 * 50.0):.2f}" in fake.calls[0][0][0]["content"]

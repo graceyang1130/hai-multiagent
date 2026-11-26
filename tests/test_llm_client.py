@@ -62,8 +62,10 @@ def test_usage_log_to_dict():
     u = UsageLog()
     u.record(4, 2, cached=False)
     u.record(4, 2, cached=True)
+    u.render_fallbacks += 1
     assert u.to_dict() == {
         "calls": 2, "prompt_tokens": 8, "completion_tokens": 4, "cache_hits": 1,
+        "render_fallbacks": 1,
     }
 
 
@@ -119,3 +121,43 @@ def test_ping_live():
         [sys.executable, "-m", "hmarket.llm.ping"], capture_output=True, text=True
     )
     assert p.returncode == 0, p.stderr
+
+
+# ---------------------------------------------------------------- final fix wave (M7)
+def test_cache_written_atomically(tmp_path, monkeypatch):
+    """The cache entry is written to a temp file in the cache dir, then os.replace'd into place,
+    so a crash mid-write never leaves a truncated entry."""
+    import hmarket.llm.client as client_mod
+    moves = []
+    real = os.replace
+
+    def spy(src, dst):
+        moves.append((str(src), str(dst)))
+        real(src, dst)
+
+    monkeypatch.setattr(client_mod.os, "replace", spy)
+    c, _, _ = _client(tmp_path, [_ok("hello")])
+    c.chat(MSGS)
+    (src, dst), = moves
+    cache = tmp_path / "cache"
+    assert os.path.dirname(src) == os.path.dirname(dst) == str(cache)
+    assert dst.endswith(".json") and src != dst and not os.path.exists(src)
+    assert [p.name for p in cache.iterdir()] == [os.path.basename(dst)]
+
+
+def test_unreadable_cache_entry_is_a_miss(tmp_path):
+    c, calls, _ = _client(tmp_path, [_ok("first"), _ok("again")])
+    c.chat(MSGS)
+    (entry,) = (tmp_path / "cache").iterdir()
+    entry.write_text('{"text": "trunc')  # a torn write from an older version
+    r = c.chat(MSGS)
+    assert len(calls) == 2 and r.cached is False and r.text == "again"
+    assert c.chat(MSGS).cached is True  # rewritten whole
+
+
+def test_cache_key_includes_max_tokens_and_base_url(tmp_path):
+    base = LLMConfig(cache_dir=str(tmp_path / "cache"))
+    keys = {OpenAICompatClient(cfg)._key(MSGS, False) for cfg in (
+        base, LLMConfig(cache_dir=base.cache_dir, max_tokens=64),
+        LLMConfig(cache_dir=base.cache_dir, base_url="http://gpu-node:8000/v1"))}
+    assert len(keys) == 3
