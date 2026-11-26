@@ -160,12 +160,14 @@ class LeverBuyer(BaseAgent):
             about, v = m.fields.about, m.fields.value
             if m.kind not in _SIGNAL_KINDS or about not in sellers:
                 continue
+            # Recorded for trust scoring before the open-mindedness filter: a lie too big to
+            # believe still counts against its sender once experience shows it was wrong.
+            self._pending.setdefault(about, {})[m.sender] = v
             if abs(v - self.beliefs.mu(about)) > lv["open_mindedness"] * self.span:
                 continue
             w = (lv["rumor_susceptibility"] * self.trust.trust(m.sender)
                  * (1 - lv["echo_dedup"] * heard))
             self.beliefs.update(about, v, TAU_GOSSIP, w)
-            self._pending.setdefault(about, {})[m.sender] = v
 
     def _herd(self, obs: Observation) -> None:
         h = self.levers["herding"]

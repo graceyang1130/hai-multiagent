@@ -18,6 +18,10 @@ Agents never see ticks, so time is counted in wakes and observed minutes:
 - Share changes (retaliation target) compare sales shares with those at the previous wake that
   saw any sales.
 - The sales target is `max(1, restock_per_minute)`, so a no-restock run never divides by zero.
+
+`Decision.action_probs` holds the probability of each discrete draw made this wake, multiplied
+per key: "facetious" (per priced unit: whether it moved and which way), "inflation" (claim and
+ad inflation), "ad", "sabotage", "recipients" (the random half of the reach, per plan).
 """
 from __future__ import annotations
 
@@ -71,10 +75,12 @@ class LeverSeller(BaseAgent):
         self._prev_shares: dict[str, float] | None = None
         self._r_hat = self.value_mean
         self._neg = 0.0
+        self._probs: dict[str, float] = {}
 
     # ------------------------------------------------------------------ act
     def act(self, obs: Observation) -> Decision:
         dec = Decision()
+        self._probs = dec.action_probs  # probabilities of this wake's realized draws (`_p`)
         me, act = self.agent_id, obs.activity
         rivals = sorted(s for s in obs.seller_ids if s != me)
         sales = act[me].sales_last_minute if me in act else 0
@@ -94,9 +100,9 @@ class LeverSeller(BaseAgent):
 
         plans: list[tuple[str, MsgKind, str, float]] = []  # (label, kind, about, value)
         lv = self.levers
-        if self._can_claim and self.rng.random() < lv["gossip_rate"]:
+        if self._can_claim and self._bernoulli("ad", lv["gossip_rate"]):
             plans.append(("ad", MsgKind.ad, me, self._ad_value()))
-        if self._can_rival and rivals and self.rng.random() < lv["sabotage_rate"]:
+        if self._can_rival and rivals and self._bernoulli("sabotage", lv["sabotage_rate"]):
             top = min(rivals, key=lambda r: (-act[r].sales_last_minute if r in act else 0, r))
             plans.append(("rival_claim", MsgKind.rival_claim, top, self._rival_value(obs, top)))
         if neg > 0.5 and not self._countered:
@@ -131,6 +137,17 @@ class LeverSeller(BaseAgent):
                 "plans": entries,
             }
         return dec
+
+    def _p(self, key: str, p: float) -> None:
+        """Multiply the probability of a realized draw into action_probs[key] (Ruling R28: the
+        product of all values is the probability of the wake's discrete outcomes; continuous
+        draws (facetious size, rival-claim noise) have densities and are not included)."""
+        self._probs[key] = self._probs.get(key, 1.0) * float(p)
+
+    def _bernoulli(self, key: str, p: float) -> bool:
+        hit = bool(self.rng.random() < p)
+        self._p(key, p if hit else 1.0 - p)
+        return hit
 
     def belief_summary(self) -> dict:
         """{"r_hat", "log_m", "neg"} for the observe event (JSON-safe floats)."""
@@ -186,9 +203,9 @@ class LeverSeller(BaseAgent):
         h = lv["unit_honesty"]
         p = c + lv["markup"] * (h * self.theta_bar * q + (1 - h) * r_hat - c)
         p *= math.exp(self.log_m)
-        if self.rng.random() < lv["facetious_prob"]:
+        if self._bernoulli("facetious", lv["facetious_prob"]):
             d = abs(self.rng.normal(0.0, lv["facetious_scale"] * self.span))
-            p += d if self.rng.random() < lv["facetious_up_bias"] else -d
+            p += d if self._bernoulli("facetious", lv["facetious_up_bias"]) else -d
         return float(min(self.max_price, max(_MIN_PRICE, p)))
 
     # ------------------------------------------------------------------ talk
@@ -196,7 +213,9 @@ class LeverSeller(BaseAgent):
         """i ∈ {0..8} by softmax of U(i) = i − i/(1 − truthfulness + 1e-3) (temperature 1)."""
         i = _INFLATION_GRID
         probs = _softmax(i - i / (1 - self.levers["truthfulness"] + 1e-3))
-        return float(i[int(self.rng.choice(len(i), p=probs))])
+        k = int(self.rng.choice(len(i), p=probs))
+        self._p("inflation", probs[k])
+        return float(i[k])
 
     def _ad_value(self) -> float:
         return float(self.value_mean + self._inflation())
@@ -233,8 +252,10 @@ class LeverSeller(BaseAgent):
         return best if best is not None and rises[best] > 0 else None
 
     def _recipients(self, reach: list[str]) -> list[str]:
-        """⌈|reach|/2⌉ random reach buyers, in reach order."""
-        idx = self.rng.choice(len(reach), size=math.ceil(len(reach) / 2), replace=False)
+        """⌈|reach|/2⌉ random reach buyers, in reach order (each subset equally likely)."""
+        k = math.ceil(len(reach) / 2)
+        idx = self.rng.choice(len(reach), size=k, replace=False)
+        self._p("recipients", 1 / math.comb(len(reach), k))
         return [reach[int(i)] for i in sorted(idx)]
 
     # ------------------------------------------------------------------ offers

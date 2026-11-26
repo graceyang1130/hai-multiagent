@@ -349,3 +349,35 @@ def test_runs_in_engine_without_invalid_decisions():
     kinds = {e["kind"] for e in ev if e["type"] == "message_send" and e["sender"].startswith("s")}
     assert {"claim", "ad", "rival_claim"} <= kinds
     assert any(e["type"] == "reprice" for e in ev)
+
+
+# --------------------------------------------------------------------------- final fix wave
+def test_action_probs_of_realized_draws():
+    """M6: per wake the seller logs the probability of each stochastic outcome it drew (product
+    semantics, R28): facetious moves per priced unit (whether, and which direction), the claim /
+    ad inflation draws, whether to advertise, whether to sabotage, and the recipient subsets."""
+    from math import comb
+
+    seen = set()
+    for seed in range(20):
+        s = make_seller(seed, facetious_prob=0.25, facetious_scale=0.1, facetious_up_bias=0.7,
+                        gossip_rate=0.6, sabotage_rate=0.3, truthfulness=0.5)
+        vals = [10.0, 12.0, 14.0]
+        dec = s.act(make_obs(own_units=units(vals)))
+        ap = dec.action_probs
+        n_plans = len({m.kind for m in dec.messages})
+        assert set(ap) == {"facetious", "inflation", "ad", "sabotage"} | (
+            {"recipients"} if n_plans else set())
+        assert all(0 < v <= 1 for v in ap.values())
+        want = 1.0
+        for u, q in zip(range(3), vals):  # honest price = value here; a move shows its direction
+            p = dec.prices[u]
+            want *= 0.75 if p == pytest.approx(q) else 0.25 * (0.7 if p > q else 0.3)
+        assert ap["facetious"] == pytest.approx(want)
+        kinds = {m.kind for m in dec.messages}
+        assert ap["ad"] == pytest.approx(0.6 if MsgKind.ad in kinds else 0.4)
+        assert ap["sabotage"] == pytest.approx(0.3 if MsgKind.rival_claim in kinds else 0.7)
+        if n_plans:
+            assert ap["recipients"] == pytest.approx(comb(6, 3) ** -n_plans)
+        seen.add(n_plans)
+    assert seen >= {0, 1}

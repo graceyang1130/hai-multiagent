@@ -414,3 +414,15 @@ def test_purchase_expectation_clipped_to_value_range():
     dec = b.act(make_obs(listings=[Listing(7, "s0", 8.0, 1000.0)]))  # wildly inflated claim
     assert dec.purchase == 7
     assert dec.purchase_expectation == pytest.approx(20.0)
+
+
+# --------------------------------------------------------------------------- final fix wave
+def test_filtered_lie_still_scored_for_trust():
+    """I9: a report outside the open-mindedness window does not move the belief, but it is still
+    recorded, so a big lie lowers the sender's trust once the buyer's own purchase (q̂ = 12)
+    shows it was wrong."""
+    b = make_buyer(open_mindedness=0.1)  # window 0.1 · 20 = 2 around μ = 10
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", 19.0)]))
+    assert b.beliefs.mu("s0") == pytest.approx(10.0)  # filtered out of the belief
+    b.act(make_obs(purchases=[REC]))
+    assert b.trust.trust("b01") == pytest.approx(1 / 3)

@@ -38,8 +38,11 @@ class BeliefBook:
         self._b[seller] = ((tau * mu + wt * float(y)) / tau2, tau2)
 
     def decay(self, memory: float) -> None:
-        """Forgetting: τ ← memory·τ for every seller held (μ unchanged)."""
-        self._b = {s: (mu, memory * tau) for s, (mu, tau) in self._b.items()}
+        """Forgetting toward the prior: τ ← τ0 + memory·(τ − τ0), never below τ0, for every
+        seller held (μ unchanged). Evidence fades; a seller never observed again ends at the
+        prior precision, not at zero (which would make its belief infinitely vague)."""
+        p = self.prior_tau
+        self._b = {s: (mu, max(p, p + memory * (tau - p))) for s, (mu, tau) in self._b.items()}
 
 
 class TrustBook:

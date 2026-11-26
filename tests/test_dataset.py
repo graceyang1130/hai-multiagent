@@ -57,7 +57,9 @@ def test_action_prob_present_for_lever_agents(runs):
     assert ((df["action_prob"] > 0) & (df["action_prob"] <= 1)).all()
     waited = df[~df["decision"].map(lambda d: "purchase" in d)]
     assert len(waited) > 0 and np.isfinite(waited["action_prob"].astype(float)).all()
-    assert load_transitions(runs, {"seller"})["action_prob"].isna().all()  # sellers log none
+    # M6: lever sellers log the probabilities of their draws (ad / sabotage every wake).
+    sellers = load_transitions(runs, {"seller"})["action_prob"].astype(float)
+    assert len(sellers) > 0 and np.isfinite(sellers).all() and (sellers > 0).all()
 
 
 def test_action_prob_none_for_llm_agent(tmp_path):

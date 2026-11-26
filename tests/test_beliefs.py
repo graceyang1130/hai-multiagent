@@ -29,10 +29,23 @@ def test_decay_reduces_precision():
     b.update("s0", 15.0, 1 / 9, 1.0)
     b.update("s1", 5.0, 1 / 9, 1.0)
     t0, t1, m0 = b.tau("s0"), b.tau("s1"), b.mu("s0")
-    b.decay(0.8)
-    assert b.tau("s0") == pytest.approx(0.8 * t0)
-    assert b.tau("s1") == pytest.approx(0.8 * t1)
+    p = b.prior_tau
+    b.decay(0.8)  # M4: decay toward the prior precision, τ ← τ0 + memory·(τ − τ0)
+    assert b.tau("s0") == pytest.approx(p + 0.8 * (t0 - p))
+    assert b.tau("s1") == pytest.approx(p + 0.8 * (t1 - p))
     assert b.mu("s0") == pytest.approx(m0)  # forgetting widens, does not move, the belief
+
+
+def test_decay_never_drops_below_prior_precision():
+    """M4: a seller never observed again forgets back to the prior, not to zero precision."""
+    b = BeliefBook()
+    b.mu("s2")  # held at the prior
+    b.update("s0", 15.0, 1 / 9, 1.0)
+    for _ in range(500):
+        b.decay(0.8)
+    assert b.tau("s2") == pytest.approx(b.prior_tau)
+    assert b.tau("s0") == pytest.approx(b.prior_tau)
+    assert b.tau("s0") >= b.prior_tau
 
 
 def test_trust_moves_with_accuracy():
