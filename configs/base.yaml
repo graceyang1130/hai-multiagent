@@ -1,4 +1,7 @@
 # Default simulation config; mirrors SimConfig() defaults.
+# Calibrated 2026-11-26 (python -m hmarket.sweeps.calibrate): economy.cost_ratio 0.5 and the
+# default markup lever distribution Beta(2, 2) on [0, 1] (center 0.5) give a build_then_milk /
+# honest profit ratio of 1.09 (5 seeds; in the [0.8, 1.25] band). See CLAUDE.md Status.
 seed: 0
 n_ticks: 360
 ticks_per_minute: 12

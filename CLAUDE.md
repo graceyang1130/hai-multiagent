@@ -100,14 +100,34 @@ Any session should be able to pick up where the last one stopped, using only the
 
 ```
 CLAUDE.md                 this file: purpose, status, conventions
-README.md                 one-line project description
-.gitignore
+README.md                 install, single run, sweep, calibration, LLM link, RL env snippet
+pyproject.toml            package `hmarket` (pip install -e '.[dev]')
+.gitignore                ignores results/, .llm_cache/, .venv/
 HAI Final Project Proposal.pdf
 CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
+docs/llm-setup.md         Qwen via Ollama (laptop) / vLLM (GPU), model pinning, ping check
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
-docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan
+docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
+hmarket/                  the simulator package
+  run.py                  run one config: python -m hmarket.run --config ... --out ...
+  sim/                    config, engine (clock/wakes/delivery/schedules), world, network,
+                          population (lever ranges, presets), distributions, utility, reward
+  agents/                 lever buyer/seller, beliefs, factory, template text rendering
+  events/                 event schema, JSONL writer, ground-truth labels
+  metrics/                market, deception, trust, diffusion, observer, outcomes (from logs)
+  benchmarks/             welfare upper bound, markup, diffusion, QRE/EWA fits
+  llm/                    OpenAI-compatible client (cache, retries, usage), ping
+  wrappers/               rl_env.py (PettingZoo ParallelEnv), llm_agent.py
+  data/dataset.py         transitions from event logs; train/heldout split by tag
+  sweeps/                 run.py (LHS sweeps, held-out tags, index.csv), calibrate.py
+configs/base.yaml         default config (mirrors SimConfig(); calibrated defaults)
+configs/presets.yaml      seller/buyer presets (honest, build_then_milk, saboteur, ...)
+configs/benchmarks/       full_info, zero_intelligence, solo_bandit
+configs/sweeps/example.yaml   example LHS sweep (barabasi_albert held out)
+results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
+tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
 
 ## Status
@@ -117,3 +137,27 @@ docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation p
   testbed (gossip, sabotage, facetious pricing, rumor response, network diffusion); learned
   agents come later through the same interface. Design doc: `docs/superpowers/specs/2026-11-25-market-simulator-design.md`
   (5 s ticks, 360 per run, one purchase per buyer per minute, single good). Approved 2026-11-25. Plan written (`docs/superpowers/plans/2026-11-25-market-simulator.md`); next step: team review of plan, then build.
+- 2026-11-26: **Simulator built** (plan Tasks 1-18 on branch `simulator`): engine, lever agents,
+  event log + labels, metrics, benchmarks, LLM client/agent wrapper, PettingZoo env, transition
+  dataset, LHS sweeps with held-out tags, calibration. Usage in `README.md`.
+  - **Calibrated defaults** (`python -m hmarket.sweeps.calibrate`; grid cost_ratio
+    {0.3..0.6} x honest/milk markup {0.3, 0.5, 0.7}, 5 seeds, 2 honest + 2 build_then_milk
+    sellers with the same value dist N(12, 3), milkers switch truthfulness and unit_honesty to
+    0 at tick 180): all 12 points have milk/honest profit ratio in [0.8, 1.25] (0.98-1.19) and
+    differ by less than the seed noise (per-point SE 0.06-0.14). Chosen: **keep
+    `economy.cost_ratio = 0.5` and markup Beta(2, 2) (center 0.5); measured ratio 1.092**
+    (closest to 1: cost 0.3 / markup 0.3, 1.007). Results: `results/calibration/summary.json`.
+  - Known issues: the market is near demand saturation. Buyers end with ~11-18 of 100 cash at
+    defaults (7-10 in the calibration population), and units sold / units stocked is 0.96-0.98
+    at defaults (0.95-0.96 in calibration; earlier Task 11 estimate under another definition:
+    ~77%). Markup barely moves profit (sellers reprice toward selling
+    their restock), reputation shows up in prices more than in trade share, and milking is rarely
+    punished (ratio >= 1 at 11 of 12 points). Full-information efficiency at defaults is 0.743
+    (design aim 0.85). The placebo validation test has a thin margin.
+  - **LLM: the Qwen tag is not yet chosen or verified.** The config default is
+    `qwen2.5:7b-instruct`, but no model is installed or pinned (user approval pending); see
+    `docs/llm-setup.md` to pick and pin one.
+  - **Next step: train learned agents (RL via `MarketParallelEnv`, and/or LLM agents).**
+    Open items: pin a Qwen model; loosen demand saturation (more buyer cash/income or less
+    supply) so honesty and reputation affect trade share; decide RL vs LLM; run the study
+    sweeps and analysis for the paper.
