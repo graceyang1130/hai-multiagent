@@ -10,8 +10,18 @@ from hmarket.sim.types import (
 from hmarket.wrappers.rl_env import MarketParallelEnv, decode_action, encode_observation, obs_dim
 
 ALWAYS = {"activity": LeverDist("fixed", value=1.0)}
-L, I = 32, 16
-MASK = 5 + 7 * L + 11 * I  # start of the listing mask
+L, I, STOCK = 32, 16, 3
+MASK = 5 + 8 * L + 11 * I  # start of the listing mask
+
+
+def split(x, n_list=L, n_inbox=I, stock=STOCK):
+    """(header, listing rows, inbox rows, mask, seller head, own-unit slots) of an encoding."""
+    i = 5 + 8 * n_list
+    j = i + 11 * n_inbox
+    k = j + n_list
+    assert x.shape == (k + 3 + 3 * stock,)
+    return (x[:5], x[5:i].reshape(n_list, 8), x[i:j].reshape(n_inbox, 11), x[j:k], x[k:k + 3],
+            x[k + 3:].reshape(stock, 3))
 
 
 def small_cfg(**kw) -> SimConfig:
@@ -48,19 +58,21 @@ def buyer_obs(**kw) -> Observation:
 def test_encode_shapes_and_mask():
     obs = buyer_obs()
     x = encode_observation(obs, n_sellers=2)
-    assert x.dtype == np.float32 and x.shape == (obs_dim(L, I),) == (5 + 8 * L + 11 * I,)
-    np.testing.assert_allclose(x[:5], [0.8, 0, 1, 0, 1])
-    np.testing.assert_allclose(x[5:12], [12 / 20, 16 / 20, 1, 14 / 20, 5 / 10, 2 / 5, 1 / 3])
-    np.testing.assert_allclose(x[12:19], [8 / 20, 0, 0, 0, 0, 0, 2 / 3])
-    assert not x[5 + 7 * 3:5 + 7 * L].any()  # unused listing rows are zero
-    inbox = x[5 + 7 * L:MASK].reshape(I, 11)
+    assert x.dtype == np.float32
+    assert x.shape == (obs_dim(L, I, STOCK),) == (5 + 9 * L + 11 * I + 3 + 3 * STOCK,)
+    head, rows, inbox, mask, seller_head, slots = split(x)
+    np.testing.assert_allclose(head, [0.8, 0, 1, 0, 1])
+    np.testing.assert_allclose(rows[0], [12 / 20, 16 / 20, 1, 14 / 20, 5 / 10, 2 / 5, 1 / 3, 0])
+    np.testing.assert_allclose(rows[1], [8 / 20, 0, 0, 0, 0, 0, 2 / 3, 0])
+    assert not rows[3:].any()  # unused listing rows are zero
     kinds = list(MsgKind)
     assert inbox[0, kinds.index(MsgKind.gossip)] == 1 and inbox[0, :9].sum() == 1
     np.testing.assert_allclose(inbox[0, 9:], [5 / 20, 1])  # s1 is listed
     assert inbox[1, kinds.index(MsgKind.ad)] == 1
     np.testing.assert_allclose(inbox[1, 9:], [18 / 20, 0])  # s4 is not listed
     assert not inbox[2:].any()
-    np.testing.assert_array_equal(x[MASK:], [1] * 3 + [0] * (L - 3))
+    np.testing.assert_array_equal(mask, [1] * 3 + [0] * (L - 3))
+    assert not seller_head.any() and not slots.any()  # a buyer's seller block is all zeros
 
     asleep = encode_observation(obs, n_sellers=2, awake=False)
     assert asleep[4] == 0 and np.array_equal(np.delete(asleep, 4), np.delete(x, 4))
@@ -68,25 +80,43 @@ def test_encode_shapes_and_mask():
     # Too many listings / messages are truncated to the fixed size (latest messages kept).
     many = buyer_obs(listings=[Listing(u, "s0", 10.0, None) for u in range(40)],
                      inbox=[_msg(MsgKind.gossip, "s0", float(v), f"m{v}") for v in range(20)])
-    y = encode_observation(many, max_listings=8, max_inbox=4, n_sellers=2)
-    assert y.shape == (obs_dim(8, 4),)
-    assert y[-8:].all()
-    np.testing.assert_allclose(y[5 + 7 * 8:5 + 7 * 8 + 44].reshape(4, 11)[:, 9],
-                               np.array([16, 17, 18, 19]) / 20)
+    _, _, inbox, mask, _, _ = split(encode_observation(many, max_listings=8, max_inbox=4,
+                                                       n_sellers=2), 8, 4)
+    assert mask.all()
+    np.testing.assert_allclose(inbox[:, 9], np.array([16, 17, 18, 19]) / 20)
     with pytest.raises(ValueError):
         encode_observation(obs, n_sellers=5)
 
 
 def test_encode_seller_listed_share():
-    """Ruling R24: the last listing feature is the listing's seller's listed units / stock."""
+    """Ruling R24: listing feature 6 is the listing's seller's listed units / stock."""
     obs = buyer_obs()  # s1 lists 2 units (4 and 7), s0 lists 1
-    rows = encode_observation(obs, n_sellers=2, stock=3)[5:5 + 7 * L].reshape(L, 7)
+    rows = split(encode_observation(obs, n_sellers=2, stock=3))[1]
     np.testing.assert_allclose(rows[[1, 2], 6], [2 / 3, 2 / 3])
     np.testing.assert_allclose(rows[0, 6], 1 / 3)
     # Counted over all listings, not only the encoded rows.
-    assert encode_observation(obs, max_listings=2, n_sellers=2, stock=3)[5 + 7 + 6] == \
-        pytest.approx(2 / 3)
-    assert encode_observation(obs, n_sellers=2, stock=4)[5 + 7 + 6] == pytest.approx(2 / 4)
+    rows = split(encode_observation(obs, max_listings=2, n_sellers=2, stock=3), 2)[1]
+    assert rows[1, 6] == pytest.approx(2 / 3)
+    rows = split(encode_observation(obs, n_sellers=2, stock=4), stock=4)[1]
+    assert rows[1, 6] == pytest.approx(2 / 4)
+
+
+def test_encode_seller_block():
+    """Ruling R26: is_own on listing rows, and the seller's own state after the mask, with own-unit
+    slots in unit-id order: slot i is the unit that action entry i prices."""
+    obs = seller_obs(own_units=[Unit(2, "s0", 13.5, 6.0), Unit(1, "s0", 11.0, 6.0)],  # unsorted
+                     activity={"s0": Activity(2, False), "s1": Activity(1, False)})
+    _, rows, _, _, seller_head, slots = split(encode_observation(obs, n_sellers=2))
+    np.testing.assert_array_equal(rows[:2, 7], [1, 0])  # unit 1 is s0's, unit 5 is s1's
+    np.testing.assert_allclose(seller_head, [6.0 / 20, 1 / 3, 2 / 5])
+    np.testing.assert_allclose(slots, [[11.0 / 20, 1, 9.0 / 20], [13.5 / 20, 0, 0], [0, 0, 0]])
+    # Slot i <-> action entry i: entry 1 prices unit 2 (slot 1), entry 0 unit 1 (slot 0).
+    dec = decode_action(_seller_action([1.0, 2.0, 1.0], [0, 0, 0]), obs, "seller",
+                        spec=seller_spec())
+    assert dec.prices == {2: pytest.approx(18.0)}
+    dec = decode_action(_seller_action([2.0, 1.0, 1.0], [0, 0, 0]), obs, "seller",
+                        spec=seller_spec())
+    assert set(dec.prices) == {1, 2} and dec.prices[1] == pytest.approx(18.0)
 
 
 # ---------------------------------------------------------------------------- decoding
@@ -175,6 +205,79 @@ def test_decode_seller_prices_positive():
     assert all(p > 0 for p in tiny.prices.values()) and set(tiny.prices) == {1, 2}
     with pytest.raises(ValueError):
         decode_action(_seller_action([1] * 3, [0] * 3), obs, "seller")  # no spec
+
+
+def test_decode_clips_and_handles_nan():
+    """Rulings R25 and R27: continuous fields are clipped to their Box bounds, non-finite values
+    mean "none", and discrete fields may be shape-(1,) arrays or NaN."""
+    nan = float("nan")
+    obs = buyer_obs()
+    arr = lambda v: np.array([v])  # noqa: E731
+    dec = decode_action({"choice": arr(2), "rate": arr(50.0), "gossip": arr(1),
+                         "gossip_value": arr(1e4)}, obs, "buyer")
+    assert dec.purchase == 4 and dec.ratings == [("s1", 20.0)]
+    assert all(m.fields.value == 20.0 for m in dec.messages) and dec.messages
+    dec = decode_action({"choice": 1, "rate": -7.0, "gossip": 1, "gossip_value": -3.0}, obs, "buyer")
+    assert dec.ratings == [] and all(m.fields.value == 0.0 for m in dec.messages)
+    dec = decode_action({"choice": arr(nan), "rate": arr(nan), "gossip": nan,
+                         "gossip_value": arr(5.0)}, obs, "buyer")
+    assert dec.purchase is None and dec.ratings == [] and dec.messages == []
+    dec = decode_action({"choice": 0, "rate": 3.0, "gossip": 1, "gossip_value": np.inf}, obs, "buyer")
+    assert dec.ratings == [("s1", 3.0)] and dec.messages == []  # non-finite gossip: none
+
+    spec, sobs = seller_spec(), seller_obs(listings=[])
+    base = 9.0
+    dec = decode_action({"price_mult": [0.0, nan, 1.0], "claim_inflation": [50.0, nan, 0.0],
+                         "sabotage": arr(2)}, sobs, "seller", spec=spec)
+    assert dec.prices == {1: pytest.approx(0.2 * base), 2: pytest.approx(1.0 * base)}
+    assert dec.claims == {1: pytest.approx(11.0 + 8.0), 2: pytest.approx(13.5)}
+    assert dec.messages and all(m.fields.about == "s1" for m in dec.messages)
+    dec = decode_action({"price_mult": [9.0, -1.0, 1.0], "claim_inflation": [-2.0, np.inf, 0],
+                         "sabotage": nan}, sobs, "seller", spec=spec)
+    assert dec.prices == {1: pytest.approx(3.0 * base), 2: pytest.approx(0.2 * base)}
+    assert dec.claims == {1: pytest.approx(11.0), 2: pytest.approx(13.5)}
+    assert dec.messages == []
+
+
+class MemWriter:
+    def __init__(self):
+        self.events = []
+
+    def write(self, ev):
+        self.events.append(ev)
+
+
+def test_extreme_actions_log_no_invalid_decisions():
+    """Out-of-range, NaN and shape-(1,) actions, held fixed for 3 minutes, never reach the engine
+    as invalid sub-actions of the controlled agents. (Mixed values per slot are covered by
+    test_decode_clips_and_handles_nan.)"""
+    log = MemWriter()
+    cfg = small_cfg(buyers=BuyerPopulation(n=6, levers=dict(ALWAYS)),
+                    sellers=SellerPopulation(n=2, presets=[None, None],
+                                             value_dists=SellerPopulation().value_dists[:2],
+                                             levers=dict(ALWAYS)))
+    env = MarketParallelEnv(cfg, CONTROLLED, writer=log)
+    env.reset(seed=1)
+    nan = np.array([np.nan], np.float32)
+    acts = {
+        "b00": {"choice": nan, "rate": np.array([50.0]), "gossip": np.array([1]),
+                "gossip_value": np.array([1e4])},
+        "b03": {"choice": np.array([999]), "rate": nan, "gossip": 1, "gossip_value": nan},
+        # Same value in every slot: when a unit sells, the others move up a slot, and a new
+        # price for a unit a buyer took earlier in the same tick is a genuine race (unknown_unit).
+        "s0": {"price_mult": np.zeros(3), "claim_inflation": np.full(3, 50.0),
+               "sabotage": np.array([2])},
+        "s1": {"price_mult": np.full(3, np.nan), "claim_inflation": np.full(3, 1e9),
+               "sabotage": nan},
+    }
+    for _ in range(36):
+        env.step(acts)
+    types = [e["type"] for e in log.events]
+    assert types.count("run_start") == 1
+    assert "list" in types and "message_send" in types  # the actions did act
+    # Lever buyers racing for the same unit log unit_gone; the controlled agents log nothing.
+    assert [e for e in log.events
+            if e["type"] == "invalid_decision" and e["agent"] in CONTROLLED] == []
 
 
 # ---------------------------------------------------------------------------- env

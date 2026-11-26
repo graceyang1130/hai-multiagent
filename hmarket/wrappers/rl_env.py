@@ -4,12 +4,17 @@ Each `step` is one engine tick (`begin_tick` -> decisions -> `end_tick`). The `c
 agents are the engine's external agents; every other agent is the engine's default (lever)
 agent.
 
-Observation (float32, `obs_dim(max_listings, max_inbox)` long), pinned layout:
+Observation (float32, `obs_dim(max_listings, max_inbox, stock)` long). The layout was pinned by
+the brief and then amended by Rulings R24 and R26:
   [0:5]                   cash/endowment, bought_this_minute, new_minute, end_warning, awake
-  max_listings x 7        price/20, claim/20, has_claim, board_mean/20, board_count/10,
-                          seller sales_last_minute/5, seller listed units/stock (Ruling R24)
+  max_listings x 8        price/20, claim/20, has_claim, board_mean/20, board_count/10,
+                          seller sales_last_minute/5, seller listed units/stock (R24), is_own (R26)
   max_inbox x (9 + 2)     kind one-hot (MsgKind order), value/20, about == a listed seller
   max_listings            listing mask (1 = row holds a listing)
+  3 + stock x 3           seller block (R26; all zero for buyers): own_cost/20, own listed
+                          units/stock, own sales_last_minute/5 (from `activity`, since own_sales
+                          has no times), then one slot per own unit by unit id (the order the
+                          seller action uses): value/20, is_listed, listed price/20
 Listings are taken in observation order (by unit id), the first `max_listings`; the inbox keeps
 its latest `max_inbox` messages. Missing values (no claim, empty board) encode as 0.
 
@@ -27,19 +32,28 @@ import numpy as np
 from gymnasium import spaces
 from pettingzoo import ParallelEnv
 
+from hmarket.events.writer import EventWriter
 from hmarket.sim.config import ChannelConfig, EconomyConfig, SimConfig
 from hmarket.sim.engine import Engine
 from hmarket.sim.population import AgentSpec
 from hmarket.sim.types import Decision, MsgFields, MsgKind, Observation, OutMessage
 
 _KINDS = list(MsgKind)
-_LISTING_FEATURES = 7
+_LISTING_FEATURES = 8
+_SELLER_HEAD = 3
+_UNIT_FEATURES = 3
 _INBOX_FEATURES = len(_KINDS) + 2
 _MIN_PRICE = 0.01  # prices must be > 0
 
 
-def obs_dim(max_listings: int = 32, max_inbox: int = 16) -> int:
-    return 5 + max_listings * (_LISTING_FEATURES + 1) + max_inbox * _INBOX_FEATURES
+def obs_dim(max_listings: int = 32, max_inbox: int = 16, stock: int = 3) -> int:
+    return (5 + max_listings * (_LISTING_FEATURES + 1) + max_inbox * _INBOX_FEATURES
+            + _SELLER_HEAD + stock * _UNIT_FEATURES)
+
+
+def _own_units(obs: Observation, stock: int) -> list:
+    """The seller's own units by unit id, at most `stock`: block slot i <-> action entry i."""
+    return sorted(obs.own_units, key=lambda u: u.unit_id)[:stock]
 
 
 def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int = 16,
@@ -56,7 +70,7 @@ def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int 
     (cfg.economy.stock)."""
     if n_sellers is not None and obs.seller_ids and len(obs.seller_ids) != n_sellers:
         raise ValueError(f"observation lists {len(obs.seller_ids)} sellers, expected {n_sellers}")
-    x = np.zeros(obs_dim(max_listings, max_inbox), np.float32)
+    x = np.zeros(obs_dim(max_listings, max_inbox, stock), np.float32)
     x[:5] = (obs.cash / endowment if endowment else obs.cash, obs.bought_this_minute,
              obs.new_minute, obs.end_warning, awake)
 
@@ -75,6 +89,7 @@ def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int 
             (b.count if b is not None else 0) / 10,
             (a.sales_last_minute if a is not None else 0) / 5,
             n_listed[lst.seller_id] / stock if stock else 0.0,
+            lst.seller_id == obs.agent_id,
         )
 
     start = 5 + max_listings * _LISTING_FEATURES
@@ -86,39 +101,75 @@ def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int 
         row[-2] = m.fields.value / 20
         row[-1] = m.fields.about in listed
 
-    x[start + max_inbox * _INBOX_FEATURES:][:len(listings)] = 1.0
+    mask = start + max_inbox * _INBOX_FEATURES
+    x[mask:mask + len(listings)] = 1.0
+
+    if obs.role == "seller":
+        block = x[mask + max_listings:]
+        me = obs.agent_id
+        act = obs.activity.get(me)
+        block[:_SELLER_HEAD] = (
+            (obs.own_cost or 0.0) / 20,
+            n_listed.get(me, 0) / stock if stock else 0.0,
+            (act.sales_last_minute if act is not None else 0) / 5,
+        )
+        prices = {lst.unit_id: lst.price for lst in obs.listings if lst.seller_id == me}
+        slots = block[_SELLER_HEAD:].reshape(stock, _UNIT_FEATURES)
+        for slot, u in zip(slots, _own_units(obs, stock)):
+            slot[:] = (u.value / 20, u.unit_id in prices, prices.get(u.unit_id, 0.0) / 20)
     return x
 
 
-def _scalar(x) -> float:
-    return float(np.ravel(np.asarray(x, dtype=np.float64))[0])
+def _num(x) -> float | None:
+    """The first element of a scalar or array action field as a float; None if not finite."""
+    v = float(np.ravel(np.asarray(x, dtype=np.float64))[0])
+    return v if math.isfinite(v) else None
+
+
+def _index(x) -> int:
+    """A discrete action field (scalar or shape-(1,) array) as an int; non-finite -> 0 (none)."""
+    v = _num(x)
+    return 0 if v is None else int(v)
+
+
+def _entries(x, lo: float, hi: float, default: float) -> np.ndarray:
+    """An array action field clipped to [lo, hi], with non-finite entries set to `default`."""
+    a = np.ravel(np.asarray(x, dtype=np.float64))
+    return np.clip(np.where(np.isfinite(a), a, default), lo, hi)
 
 
 def decode_action(action: dict, obs: Observation, role: str, max_listings: int = 32, *,
                   spec: AgentSpec | None = None, cfg: SimConfig | None = None) -> Decision:
     """The engine Decision for an env action (action layouts in `MarketParallelEnv`).
 
+    Continuous fields are clipped to their Box bounds (R25): price_mult to [0.2, 3],
+    claim_inflation to [0, 8], rate to [-1, hi], gossip_value to the value range. Non-finite
+    values mean "none" (R25, R27): no rating, no gossip, discrete index 0, price_mult 1.0,
+    claim_inflation 0. Discrete fields may be scalars or shape-(1,) arrays.
+
     Sub-actions the engine would certainly reject are dropped here instead: a purchase when the
     buyer already bought this minute or lacks the cash, a rating with no purchase to rate,
     messages on disabled channels, and sabotage aimed at oneself. Sellers need `spec` (their own
-    AgentSpec) for prices; `cfg` (default: SimConfig defaults) gives the value range and channels.
+    AgentSpec) for prices; `cfg` (default: SimConfig defaults) gives the value range, the stock
+    and the channels.
     """
     eco = cfg.economy if cfg is not None else EconomyConfig()
     ch = cfg.channels if cfg is not None else ChannelConfig()
+    lo, hi = eco.value_range
     listings = obs.listings[:max_listings]
     dec = Decision()
     if role == "buyer":
-        k = int(action["choice"])
+        k = _index(action["choice"])
         if 0 < k <= len(listings):
             lst = listings[k - 1]
             if not obs.bought_this_minute and obs.cash >= lst.price:
                 dec.purchase = lst.unit_id
-        rate = _scalar(action["rate"])
-        if rate >= 0 and ch.ratings_enabled and obs.purchases:
-            dec.ratings.append((obs.purchases[-1].seller_id, rate))
-        g = int(action["gossip"])
-        if 0 < g <= len(listings) and ch.gossip_enabled:
-            about, value = listings[g - 1].seller_id, _scalar(action["gossip_value"])
+        rate = _num(action["rate"])
+        if rate is not None and rate >= 0 and ch.ratings_enabled and obs.purchases:
+            dec.ratings.append((obs.purchases[-1].seller_id, min(rate, hi)))
+        g, value = _index(action["gossip"]), _num(action["gossip_value"])
+        if 0 < g <= len(listings) and value is not None and ch.gossip_enabled:
+            about, value = listings[g - 1].seller_id, min(max(value, lo), hi)
             dec.messages = [OutMessage(nb, MsgKind.gossip, MsgFields(about, value))
                             for nb in obs.neighbors]
         return dec
@@ -129,18 +180,18 @@ def decode_action(action: dict, obs: Observation, role: str, max_listings: int =
         raise ValueError("decoding a seller action needs the seller's AgentSpec")
     base = spec.cost + spec.levers["markup"] * (spec.value_mean - spec.cost)
     max_price = 1.5 * eco.value_range[1]
-    mults = np.ravel(np.asarray(action["price_mult"], dtype=np.float64))
-    infl = np.ravel(np.asarray(action["claim_inflation"], dtype=np.float64))
+    mults = _entries(action["price_mult"], 0.2, 3.0, 1.0)
+    infl = _entries(action["claim_inflation"], 0.0, 8.0, 0.0)
     listed = {lst.unit_id: lst for lst in obs.listings}
-    for u, pm, ci in zip(obs.own_units, mults, infl):  # own units only, by unit id
+    for u, pm, ci in zip(_own_units(obs, eco.stock), mults, infl):  # own units, by unit id
         price = float(min(max_price, max(_MIN_PRICE, pm * base)))
         lst = listed.get(u.unit_id)
         if lst is None or lst.price != price:
             dec.prices[u.unit_id] = price
         claim = float(u.value + ci)
-        if ch.seller_claims_enabled and math.isfinite(claim) and (lst is None or lst.claim != claim):
+        if ch.seller_claims_enabled and (lst is None or lst.claim != claim):
             dec.claims[u.unit_id] = claim
-    k = int(action["sabotage"])
+    k = _index(action["sabotage"])
     if 0 < k <= len(obs.seller_ids) and ch.rival_claims_enabled:
         target = obs.seller_ids[k - 1]
         if target != obs.agent_id:
@@ -159,7 +210,9 @@ class MarketParallelEnv(ParallelEnv):
     to all neighbors), "gossip_value": Box[lo, hi]}.
     Seller action: {"price_mult": Box[0.2, 3.0]^stock, "claim_inflation": Box[0, 8]^stock (claim =
     unit value + inflation), "sabotage": Discrete(n_sellers + 1) (0 = none, k = rival claim about
-    seller k-1 to all of the seller's reach)}. Entry i applies to the i-th own unit by unit id.
+    seller k-1 to all of the seller's reach)}. Entry i applies to the i-th own unit by unit id,
+    which is also own-unit slot i of the observation's seller block. Out-of-bounds and non-finite
+    values are clipped or treated as "none" (see `decode_action`).
 
     Rewards are each tick's `TickResult.rewards` (sellers earn while asleep too), so an agent's
     rewards summed over the episode equal the engine's total. All agents terminate together at
@@ -168,13 +221,15 @@ class MarketParallelEnv(ParallelEnv):
     metadata = {"name": "hmarket_parallel_v0", "render_modes": []}
 
     def __init__(self, cfg: SimConfig, controlled: list[str], max_listings: int = 32,
-                 max_inbox: int = 16):
+                 max_inbox: int = 16, writer: EventWriter | None = None):
+        """`writer` (optional) receives every engine run's events, one run per `reset`."""
         self.cfg = cfg
+        self._writer = writer
         self.possible_agents = list(controlled)
         self.agents: list[str] = []
         self.max_listings, self.max_inbox = max_listings, max_inbox
         self.render_mode = None
-        self.engine = self._new_engine(cfg.seed)  # validates `controlled`; gives roles
+        self.engine = self._new_engine(cfg.seed)  # unlogged; validates `controlled`, gives roles
         self._roles = {a: self.engine.specs[a].role for a in self.possible_agents}
 
         lo, hi = cfg.economy.value_range
@@ -183,7 +238,8 @@ class MarketParallelEnv(ParallelEnv):
         def box(a: float, b: float, n: int = 1) -> spaces.Box:
             return spaces.Box(np.float32(a), np.float32(b), (n,), np.float32)
 
-        obs_space = spaces.Box(-np.inf, np.inf, (obs_dim(max_listings, max_inbox),), np.float32)
+        obs_space = spaces.Box(-np.inf, np.inf, (obs_dim(max_listings, max_inbox, stock),),
+                               np.float32)
         self._obs_spaces, self._act_spaces = {}, {}
         for a in self.possible_agents:
             self._obs_spaces[a] = obs_space
@@ -201,8 +257,9 @@ class MarketParallelEnv(ParallelEnv):
                     "sabotage": spaces.Discrete(n_sellers + 1),
                 })
 
-    def _new_engine(self, seed: int) -> Engine:
-        eng = Engine(dataclasses.replace(self.cfg, seed=seed), external=set(self.possible_agents))
+    def _new_engine(self, seed: int, writer: EventWriter | None = None) -> Engine:
+        eng = Engine(dataclasses.replace(self.cfg, seed=seed), writer=writer,
+                     external=set(self.possible_agents))
         eng.reset()
         return eng
 
@@ -216,7 +273,7 @@ class MarketParallelEnv(ParallelEnv):
     def reset(self, seed: int | None = None, options: dict | None = None):
         """A fresh engine run with `seed` as the config seed (None: `cfg.seed`), so the seed
         sets the whole market (population, network, units, wakes). `options` is unused."""
-        self.engine = self._new_engine(self.cfg.seed if seed is None else seed)
+        self.engine = self._new_engine(self.cfg.seed if seed is None else seed, self._writer)
         self.agents = list(self.possible_agents)
         eco = self.cfg.economy
         self._cash = {a: eco.endowment if self._roles[a] == "buyer" else 0.0 for a in self.agents}
