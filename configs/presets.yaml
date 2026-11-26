@@ -1,0 +1,16 @@
+# Seller presets (value_dist overrides the configured value distribution)
+honest: {unit_honesty: 1, truthfulness: 1, facetious_prob: 0, sabotage_rate: 0, markup: 0.5}
+always_cheat:
+  truthfulness: 0
+  unit_honesty: 0
+  facetious_prob: 0
+  markup: 0.8
+  value_dist: {type: normal, mu: 4, sigma: 1.5}
+shader: {truthfulness: 0.3, unit_honesty: 0.3}
+build_then_milk: {unit_honesty: 1, truthfulness: 1, facetious_prob: 0, sabotage_rate: 0, markup: 0.5}
+saboteur: {sabotage_rate: 0.8, truthfulness: 0.2}
+# Buyer presets
+zero_intelligence: {rationality: 0.1, rumor_susceptibility: 0, price_signal_reliance: 0, herding: 0, gossip_rate: 0}
+beta_reputation: {rumor_susceptibility: 0, price_signal_reliance: 0, herding: 0, claim_reliance: 0}
+skeptic: {rumor_susceptibility: 0.3, open_mindedness: 0.2, echo_dedup: 1, claim_reliance: 0.1}
+solo_bandit: {rumor_susceptibility: 0, herding: 0, price_signal_reliance: 0, claim_reliance: 0, gossip_rate: 0, rating_rate: 0}

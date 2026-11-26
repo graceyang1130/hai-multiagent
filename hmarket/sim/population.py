@@ -1,0 +1,156 @@
+"""Population: lever ranges, presets, agent specs, and schedule resolution."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from hmarket.sim.config import LeverDist, ScheduleSpec, SimConfig
+from hmarket.sim.distributions import make_dist
+from hmarket.sim.utility import BuyerUtility
+
+_UNIT = (0.0, 1.0)
+
+LEVER_RANGES: dict[str, tuple[float, float]] = {
+    # buyer levers
+    "activity": (0.05, 0.6),
+    "gossip_rate": _UNIT,
+    "truthfulness": _UNIT,
+    "forward_rate": _UNIT,
+    "novelty_boost": _UNIT,
+    "rumor_susceptibility": _UNIT,
+    "open_mindedness": _UNIT,
+    "echo_dedup": _UNIT,
+    "herding": _UNIT,
+    "price_signal_reliance": _UNIT,
+    "exploration": _UNIT,
+    "rating_rate": _UNIT,
+    "complain_rate": _UNIT,
+    "claim_reliance": _UNIT,
+    "rationality": (0.1, 5.0),
+    "risk_aversion": (0.0, 0.5),
+    "memory": (0.8, 1.0),
+    # seller levers (activity, gossip_rate, truthfulness shared above)
+    "markup": _UNIT,
+    "unit_honesty": _UNIT,
+    "facetious_prob": _UNIT,
+    "facetious_scale": _UNIT,
+    "facetious_up_bias": _UNIT,
+    "rumor_reaction": _UNIT,
+    "sabotage_rate": _UNIT,
+    "responsiveness": (0.0, 0.5),
+    "reprice_cooldown": (1.0, 12.0),
+}
+
+BUYER_LEVERS: tuple[str, ...] = (
+    "activity", "gossip_rate", "truthfulness", "forward_rate", "novelty_boost",
+    "rumor_susceptibility", "open_mindedness", "echo_dedup", "herding",
+    "price_signal_reliance", "exploration", "rating_rate", "complain_rate",
+    "claim_reliance", "rationality", "risk_aversion", "memory",
+)
+SELLER_LEVERS: tuple[str, ...] = (
+    "activity", "gossip_rate", "truthfulness", "markup", "unit_honesty",
+    "facetious_prob", "facetious_scale", "facetious_up_bias", "rumor_reaction",
+    "sabotage_rate", "responsiveness", "reprice_cooldown",
+)
+
+UTILITY_RANGES: dict[str, tuple[float, float]] = {
+    "theta": (0.8, 1.2),
+    "omega": (0.0, 1.0),
+    "status": (0.0, 2.0),
+    "eta": (0.0, 1.0),
+    "lam": (1.0, 3.0),
+}
+
+_DEFAULT_DIST = LeverDist("beta", 2.0, 2.0)
+
+
+@dataclass
+class AgentSpec:
+    agent_id: str
+    role: str
+    kind: str
+    levers: dict[str, float]
+    preset: str | None
+    utility: BuyerUtility | None = None
+    value_dist: dict | None = None
+    value_mean: float | None = None
+    cost: float | None = None
+
+
+def _draw(dist: LeverDist, rng: np.random.Generator, lo: float, hi: float) -> float:
+    """Fixed values are returned as-is; beta/uniform draws are scaled to (lo, hi)."""
+    if dist.dist == "fixed":
+        return float(dist.value)
+    u = rng.beta(dist.a, dist.b) if dist.dist == "beta" else rng.uniform()
+    return float(lo + (hi - lo) * u)
+
+
+def sample_levers(
+    role: str,
+    dists: dict[str, LeverDist],
+    preset: dict | None,
+    rng: np.random.Generator,
+) -> dict[str, float]:
+    names = BUYER_LEVERS if role == "buyer" else SELLER_LEVERS
+    out: dict[str, float] = {}
+    for name in names:
+        lo, hi = LEVER_RANGES[name]
+        v = _draw(dists.get(name, _DEFAULT_DIST), rng, lo, hi)
+        out[name] = float(round(v)) if name == "reprice_cooldown" else v
+    for k, v in (preset or {}).items():
+        if k != "value_dist":
+            out[k] = float(v)
+    return out
+
+
+def load_presets(path: str | Path = "configs/presets.yaml") -> dict[str, dict]:
+    with open(path) as f:
+        return yaml.safe_load(f) or {}
+
+
+def _sample_utility(dists: dict[str, LeverDist], rng: np.random.Generator) -> BuyerUtility:
+    vals = {k: _draw(dists.get(k, _DEFAULT_DIST), rng, *UTILITY_RANGES[k]) for k in UTILITY_RANGES}
+    return BuyerUtility(**vals)
+
+
+def build_population(cfg: SimConfig, rng: np.random.Generator) -> list[AgentSpec]:
+    presets = load_presets()
+    specs: list[AgentSpec] = []
+
+    b = cfg.buyers
+    bpreset = presets[b.preset] if b.preset else None
+    for i in range(b.n):
+        aid = f"b{i:02d}"
+        levers = sample_levers("buyer", b.levers, bpreset, rng)
+        util = _sample_utility(b.utility, rng)
+        specs.append(AgentSpec(
+            aid, "buyer", "llm" if aid in b.llm_ids else b.kind, levers, b.preset, utility=util,
+        ))
+
+    s = cfg.sellers
+    for i in range(s.n):
+        aid = f"s{i}"
+        pname = s.presets[i] if i < len(s.presets) else None
+        preset = presets[pname] if pname else None
+        levers = sample_levers("seller", s.levers, preset, rng)
+        vd = (preset or {}).get("value_dist") or s.value_dists[i]
+        mean = float(make_dist(vd, cfg.economy.value_range).mean())
+        specs.append(AgentSpec(
+            aid, "seller", "llm" if aid in s.llm_ids else s.kind, levers, pname,
+            value_dist=vd, value_mean=mean, cost=cfg.economy.cost_ratio * mean,
+        ))
+    return specs
+
+
+def resolve_schedules(cfg: SimConfig, specs: list[AgentSpec]) -> list[tuple[str, ScheduleSpec]]:
+    out: list[tuple[str, ScheduleSpec]] = []
+    for sch in cfg.schedules:
+        if sch.target.startswith("preset:"):
+            name = sch.target.split(":", 1)[1]
+            out.extend((sp.agent_id, sch) for sp in specs if sp.preset == name)
+        else:
+            out.append((sch.target, sch))
+    return out
