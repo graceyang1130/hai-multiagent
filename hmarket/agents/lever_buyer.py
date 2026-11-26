@@ -11,6 +11,7 @@ The purchase expectation is E[q | p, info] (Ruling R16): μ plus the claim shift
 own-purchase price line q̂ ≈ a + b·p is fitted, price_signal_reliance·((a + b·p) − μ) at the
 chosen listing's price. The line is used only when own-purchase prices span ≥ MIN_PRICE_SPREAD,
 and its prediction is clipped to the value range, here and in the price signal (Ruling R17).
+The final expectation is clipped to the value range too (Ruling R18).
 
 A purchase is reported when its PurchaseRecord is first seen (the next observation after the
 purchase), since the engine only counts it as experience from then on.
@@ -247,7 +248,8 @@ class LeverBuyer(BaseAgent):
         predict = self._price_model(obs)
         if predict is not None:  # E[q | p, info] rises with this listing's price (Ruling R16)
             expectation += self.levers["price_signal_reliance"] * (predict(lst.price) - mu)
-        dec.purchase_expectation = float(expectation)
+        # A buyer can't expect more than the scale's max or less than its min (Ruling R18).
+        dec.purchase_expectation = float(min(self.hi, max(self.lo, expectation)))
         if lst.claim is not None:  # the claim is a report from the seller, scored on experience
             self._pending.setdefault(s, {})[s] = float(lst.claim)
 

@@ -406,3 +406,11 @@ def test_price_signal_prediction_clipped():
     b.act(make_obs(new_minute=True, purchases=recs, listings=[Listing(7, "s0", 8.0, None)],
                    bought_this_minute=True))
     assert b.beliefs.mu("s0") == pytest.approx(ref.mu("s0"))
+
+
+def test_purchase_expectation_clipped_to_value_range():
+    """R18: the final expectation (after claim shift and price term) stays in the value range."""
+    b = make_buyer(rationality=5.0, claim_reliance=1.0)
+    dec = b.act(make_obs(listings=[Listing(7, "s0", 8.0, 1000.0)]))  # wildly inflated claim
+    assert dec.purchase == 7
+    assert dec.purchase_expectation == pytest.approx(20.0)
