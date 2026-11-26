@@ -1,0 +1,120 @@
+# Default simulation config; mirrors SimConfig() defaults.
+seed: 0
+n_ticks: 360
+ticks_per_minute: 12
+end_warning_minutes: null
+eps_lie: 1.0
+economy:
+  endowment: 100.0
+  income_per_minute: 0.0
+  cost_ratio: 0.5
+  stock: 3
+  restock_per_minute: 2
+  money_risk_aversion: 0.01
+  value_range:
+  - 0.0
+  - 20.0
+  p_ref: 10.0
+channels:
+  ratings_enabled: true
+  ratings_verified: true
+  gossip_enabled: true
+  complaints_enabled: true
+  seller_claims_enabled: true
+  rival_claims_enabled: true
+  seller_to_seller: false
+  negotiation: false
+  full_information: false
+  render_text_with_llm: false
+  board_last_k: 5
+  offer_ttl: 12
+network:
+  type: watts_strogatz
+  params:
+    k: 4
+    p: 0.1
+  seller_reach: 0.5
+  latency_ticks:
+  - 1
+  - 3
+  max_hops: 10
+buyers:
+  n: 20
+  kind: lever
+  preset: null
+  levers: {}
+  utility:
+    theta:
+      dist: beta
+      a: 2.0
+      b: 2.0
+      value: null
+    omega:
+      dist: fixed
+      a: 2.0
+      b: 2.0
+      value: 0.0
+    status:
+      dist: fixed
+      a: 2.0
+      b: 2.0
+      value: 0.0
+    eta:
+      dist: fixed
+      a: 2.0
+      b: 2.0
+      value: 0.0
+    lam:
+      dist: fixed
+      a: 2.0
+      b: 2.0
+      value: 2.25
+  llm_ids: []
+sellers:
+  n: 5
+  kind: lever
+  presets:
+  - null
+  - null
+  - null
+  - null
+  - null
+  value_dists:
+  - type: normal
+    mu: 15
+    sigma: 2
+  - type: normal
+    mu: 12
+    sigma: 3
+  - type: mixture
+    components:
+    - type: normal
+      mu: 16
+      sigma: 1.5
+    - type: normal
+      mu: 4
+      sigma: 1.5
+    weights:
+    - 0.5
+    - 0.5
+  - type: scam
+    mu: 13
+    sigma: 1.5
+    scam_p: 0.25
+    scam_mu: 2
+  - type: normal
+    mu: 6
+    sigma: 2
+  levers: {}
+  llm_ids: []
+schedules: []
+llm:
+  base_url: http://localhost:11434/v1
+  model: qwen2.5:7b-instruct
+  api_key_env: null
+  temperature: 0.7
+  seed: 0
+  max_tokens: 512
+  timeout_s: 60
+  cache_dir: .llm_cache
+tags: {}
