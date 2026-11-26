@@ -7,6 +7,9 @@ Herding and price signal are applied once per observed minute, on the observatio
 `new_minute` (Ruling R10). With `channels` given, disabled channels are not used (Ruling R11).
 Under full information (`obs.true_means` given), the first such observation sets each seller's
 belief to μ = true mean, τ = 1/SIGMA_E².
+The purchase expectation is E[q | p, info] (Ruling R16): μ plus the claim shift, plus, once the
+own-purchase price line q̂ ≈ a + b·p is fitted, price_signal_reliance·((a + b·p) − μ) at the
+chosen listing's price.
 
 A purchase is reported when its PurchaseRecord is first seen (the next observation after the
 purchase), since the engine only counts it as experience from then on.
@@ -170,13 +173,21 @@ class LeverBuyer(BaseAgent):
             self.beliefs.update(s, mu_market + (share - 1 / self.n_sellers) * self.span,
                                 TAU_HERD, h)
 
-    def _price_signal(self, obs: Observation) -> None:
-        r = self.levers["price_signal_reliance"]
-        if r <= 0 or len(obs.purchases) < 3:
-            return
+    def _price_model(self, obs: Observation) -> tuple[float, float] | None:
+        """(a, b) of the least-squares line q̂ ≈ a + b·p over own purchases; None below 3."""
+        if len(obs.purchases) < 3:
+            return None
         p = np.array([rec.price for rec in obs.purchases])
         q = np.array([rec.utility for rec in obs.purchases]) / self.theta
         (a, b), *_ = np.linalg.lstsq(np.column_stack([np.ones_like(p), p]), q, rcond=None)
+        return float(a), float(b)
+
+    def _price_signal(self, obs: Observation) -> None:
+        r = self.levers["price_signal_reliance"]
+        model = self._price_model(obs) if r > 0 else None
+        if model is None:
+            return
+        a, b = model
         prices: dict[str, list[float]] = {}
         for lst in obs.listings:
             prices.setdefault(lst.seller_id, []).append(lst.price)
@@ -223,7 +234,13 @@ class LeverBuyer(BaseAgent):
         lst = options[k - 1]
         s = lst.seller_id
         dec.purchase = lst.unit_id
-        dec.purchase_expectation = float(self.beliefs.mu(s) + self._claim_shift(lst) / self.theta)
+        mu = self.beliefs.mu(s)
+        expectation = mu + self._claim_shift(lst) / self.theta
+        model = self._price_model(obs)
+        if model is not None:  # E[q | p, info] rises with this listing's price (Ruling R16)
+            a, b = model
+            expectation += self.levers["price_signal_reliance"] * ((a + b * lst.price) - mu)
+        dec.purchase_expectation = float(expectation)
         if lst.claim is not None:  # the claim is a report from the seller, scored on experience
             self._pending.setdefault(s, {})[s] = float(lst.claim)
 

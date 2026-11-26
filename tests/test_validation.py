@@ -188,10 +188,11 @@ def top2_share(cfg: SimConfig) -> tuple[int, int]:
     return sum(p["seller"] in top for p in purchases), len(purchases)
 
 
-# Supply that does not bind: at the base stock (3 held) and restock (2 per minute) the sellers
-# sell nearly every unit they get, and they reprice toward selling `restock_per_minute` per
-# minute, so trade shares sit near 1/n whatever buyers believe and reputation shows up only in
-# prices. With more supply than demand, the trade share can move.
+# Supply that does not bind (Ruling R15). The default supply saturates demand: at the base stock
+# (3 held) and restock (2 per minute) sellers sell nearly every unit they get and reprice toward
+# selling `restock_per_minute` per minute, so trade shares sit near 1/n whatever buyers believe
+# and reputation shows up in prices (see test_reputation_price_premium). With more supply than
+# demand, the trade share can move.
 AMPLE_SUPPLY = {"economy.stock": 10, "economy.restock_per_minute": 5}
 
 
@@ -210,6 +211,32 @@ def test_reputation_channels_help():
     assert share_on > share_off
 
 
+def price_premium(cfg: SimConfig) -> float:
+    """Mean purchase price of the top-2 sellers by mean value minus that of the bottom-2."""
+    log = MemWriter()
+    eng = Engine(cfg, writer=log)
+    eng.run()
+    means = {a: sp.value_mean for a, sp in eng.specs.items() if sp.role == "seller"}
+    ranked = sorted(means, key=lambda s: -means[s])
+    prices = {s: [p["price"] for p in log.of("purchase") if p["seller"] == s] for s in ranked}
+    top = [x for s in ranked[:2] for x in prices[s]]
+    bottom = [x for s in ranked[-2:] for x in prices[s]]
+    return float(np.mean(top) - np.mean(bottom))
+
+
+@pytest.mark.slow
+def test_reputation_price_premium():
+    """At the default (binding) supply, reputation shows up in prices: the high-value sellers'
+    price premium over the low-value ones is larger with ratings and gossip on (Ruling R15)."""
+    on = [price_premium(load_config(BASE, {"seed": s})) for s in SEEDS]
+    off = [price_premium(load_config(BASE, {
+        "seed": s, "channels.ratings_enabled": False, "channels.gossip_enabled": False}))
+        for s in SEEDS]
+    print(f"top-2 minus bottom-2 mean price: channels on {np.mean(on):.3f} {np.round(on, 2)}, "
+          f"off {np.mean(off):.3f} {np.round(off, 2)}")
+    assert np.mean(on) > np.mean(off)
+
+
 def price_rating_corr(cfg: SimConfig) -> float:
     """corr(price, rating) over ratings, each paired with the price of the rater's latest
     purchase from the rated seller."""
@@ -226,10 +253,6 @@ def price_rating_corr(cfg: SimConfig) -> float:
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=False, reason=(
-    "LeverBuyer's purchase expectation is the seller belief μ (+ claim shift), not E[q | p]; "
-    "it does not rise with the unit's price, so placebo has no price channel (see Task 11 "
-    "report)"))
 def test_placebo_raises_price_rating_corr():
     """Spec §9: placebo (ω = 0.5 for all buyers) raises corr(price, rating) over ω = 0."""
     corr = {}

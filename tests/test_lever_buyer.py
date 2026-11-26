@@ -340,3 +340,37 @@ def test_full_information_initializes_beliefs():
     moved = b.beliefs.mu("s0")
     b.act(make_obs(true_means={"s0": 15.0, "s1": 6.0}))
     assert b.beliefs.mu("s0") == pytest.approx(moved)
+
+
+def _expectation_for(price, reliance, seed=0):
+    """purchase_expectation when buying s0's only listing at `price`, after three own purchases
+    on the line q̂ = 2 + p (from s1, so s0's belief is untouched by them)."""
+    recs = [PurchaseRecord(i, "s1", i, p, utility=q, expectation=10.0)
+            for i, (p, q) in enumerate([(2.0, 4.0), (6.0, 8.0), (10.0, 12.0)])]
+    b = make_buyer(seed, rationality=5.0, price_signal_reliance=reliance)
+    b.beliefs.update("s0", 18.0, 10.0, 1.0)  # believed high, so the listing is bought
+    b.act(make_obs(purchases=recs, bought_this_minute=True))
+    mu = b.beliefs.mu("s0")
+    dec = b.act(make_obs(purchases=recs, listings=[Listing(7, "s0", price, None)]))
+    assert dec.purchase == 7
+    return dec.purchase_expectation, mu
+
+
+def test_purchase_expectation_rises_with_price():
+    """R16: with a fitted price line, E = μ + r·((a + b·p) − μ); a pricier listing from the same
+    seller raises the expectation. Without reliance it is μ."""
+    lo, mu = _expectation_for(4.0, 0.5)
+    hi, _ = _expectation_for(8.0, 0.5)
+    assert lo == pytest.approx(mu + 0.5 * ((2.0 + 4.0) - mu))
+    assert hi == pytest.approx(mu + 0.5 * ((2.0 + 8.0) - mu))
+    assert hi > lo
+    flat, mu0 = _expectation_for(8.0, 0.0)
+    assert flat == pytest.approx(mu0)
+
+
+def test_purchase_expectation_without_price_model_is_belief():
+    b = make_buyer(rationality=5.0, price_signal_reliance=1.0)
+    b.beliefs.update("s0", 18.0, 10.0, 1.0)
+    dec = b.act(make_obs(listings=[Listing(7, "s0", 8.0, None)]))
+    assert dec.purchase == 7
+    assert dec.purchase_expectation == pytest.approx(b.beliefs.mu("s0"))
