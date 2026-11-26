@@ -120,6 +120,9 @@ class SellerPopulation:
     llm_ids: list[str] = field(default_factory=list)
 
 
+SCHEDULE_TRIGGERS = ("end_warning",)
+
+
 @dataclass
 class ScheduleSpec:
     target: str  # agent id or "preset:<name>"
@@ -127,6 +130,16 @@ class ScheduleSpec:
     value: float
     at_tick: int | None = None
     on_trigger: str | None = None  # "end_warning"
+
+    def __post_init__(self) -> None:
+        if (self.at_tick is None) == (self.on_trigger is None):
+            raise ValueError("schedule needs exactly one of at_tick / on_trigger")
+        if self.at_tick is not None and (isinstance(self.at_tick, bool)
+                                         or not isinstance(self.at_tick, int)):
+            raise ValueError(f"schedule at_tick must be an int, got {self.at_tick!r}")
+        if self.on_trigger is not None and self.on_trigger not in SCHEDULE_TRIGGERS:
+            raise ValueError(f"unknown schedule trigger {self.on_trigger!r}; "
+                             f"allowed: {list(SCHEDULE_TRIGGERS)}")
 
 
 @dataclass
@@ -160,6 +173,10 @@ class SimConfig:
     def __post_init__(self) -> None:
         if self.n_ticks % self.ticks_per_minute != 0:
             raise ValueError("n_ticks must be a multiple of ticks_per_minute")
+        for sch in self.schedules:
+            if sch.at_tick is not None and not 0 <= sch.at_tick < self.n_ticks:
+                raise ValueError(f"schedule at_tick must be in [0, {self.n_ticks}), "
+                                 f"got {sch.at_tick}")
         if self.end_warning_minutes is not None:
             minutes = self.n_ticks // self.ticks_per_minute
             if not 0 < self.end_warning_minutes < minutes:
@@ -246,6 +263,13 @@ def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> Si
     return config_from_dict(base)
 
 
+# The preset library (configs/presets.yaml), resolved relative to the package, not the cwd.
+PRESETS_PATH = Path(__file__).resolve().parents[2] / "configs" / "presets.yaml"
+
+
 def config_hash(cfg: SimConfig) -> str:
+    """Hash of the config and of the preset library's content: editing presets.yaml changes
+    what a preset name means, so it changes the hash (and the run directory name) too."""
     blob = json.dumps(dump_config(cfg), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(blob.encode()).hexdigest()[:12]
+    presets = hashlib.sha256(PRESETS_PATH.read_bytes()).hexdigest()
+    return hashlib.sha256(f"{blob}\n{presets}".encode()).hexdigest()[:12]

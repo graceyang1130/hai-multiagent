@@ -80,3 +80,24 @@ def test_llm_ids_kind():
 def test_load_presets_independent_of_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert "honest" in load_presets()
+
+
+# --------------------------------------------------------------------------- final fix wave
+def test_unknown_lever_keys_rejected():
+    """M1: a typo'd lever, utility or preset key is an error naming the key, not ignored."""
+    import pytest
+
+    rng = np.random.default_rng(0)
+    with pytest.raises(ValueError, match="sabotge_rate"):
+        build_population(SimConfig(sellers=SellerPopulation(
+            levers={"sabotge_rate": LeverDist("fixed", value=1.0)})), rng)
+    with pytest.raises(ValueError, match="sabotage_rate"):  # a seller lever on buyers
+        build_population(SimConfig(buyers=BuyerPopulation(
+            levers={"sabotage_rate": LeverDist("fixed", value=1.0)})), rng)
+    with pytest.raises(ValueError, match="omgea"):
+        build_population(SimConfig(buyers=BuyerPopulation(
+            utility={"omgea": LeverDist("fixed", value=0.5)})), rng)
+    with pytest.raises(ValueError, match="sabotge_rate"):
+        sample_levers("seller", {}, {"sabotge_rate": 1.0, "value_dist": {}}, rng)
+    # value_dist is the one non-lever preset key
+    sample_levers("seller", {}, {"value_dist": {"type": "normal", "mu": 4, "sigma": 1}}, rng)

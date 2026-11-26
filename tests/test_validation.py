@@ -291,3 +291,42 @@ def test_truthful_raters_never_labelled_liars_under_disappointment():
     reports = [m for m in log.of("message_send") if m["kind"] in ("gossip", "complaint")]
     assert {m["kind"] for m in reports} == {"gossip", "complaint"}
     assert not any(m["labels"]["is_lie"] for m in reports)
+
+
+def test_run_dir_records_presets_and_refuses_overwrite(tmp_path):
+    """I11: the run dir holds the preset dicts actually used; rerunning into an existing run dir
+    fails unless overwrite=True (CLI --overwrite)."""
+    import yaml
+
+    from hmarket.run import run_simulation
+    from hmarket.sim.population import load_presets
+
+    cfg = load_config(BENCH / "full_info.yaml", {"n_ticks": 24, "buyers.preset": "skeptic"})
+    run_dir = run_simulation(cfg, tmp_path)
+    presets = load_presets()
+    got = yaml.safe_load((run_dir / "presets_resolved.yaml").read_text())
+    assert got == {"honest": presets["honest"], "skeptic": presets["skeptic"]}
+    with pytest.raises(FileExistsError):
+        run_simulation(cfg, tmp_path)
+    (run_dir / "stale.txt").write_text("x")
+    assert run_simulation(cfg, tmp_path, overwrite=True) == run_dir
+    assert not (run_dir / "stale.txt").exists()
+
+    small = ("--config", BASE, "--seed", 0, "--set", "n_ticks=24", "--out", tmp_path / "cli")
+    cli(*small)
+    with pytest.raises(subprocess.CalledProcessError):
+        cli(*small)
+    cli(*small, "--overwrite")
+
+
+def test_config_hash_covers_presets_file(tmp_path, monkeypatch):
+    """I11: editing configs/presets.yaml changes the config hash (and so the run dir name)."""
+    from hmarket.sim import config as config_mod
+    from hmarket.sim.config import config_hash
+
+    cfg = SimConfig()
+    before = config_hash(cfg)
+    edited = tmp_path / "presets.yaml"
+    edited.write_text(config_mod.PRESETS_PATH.read_text() + "\nextra: {markup: 0.1}\n")
+    monkeypatch.setattr(config_mod, "PRESETS_PATH", edited)
+    assert config_hash(cfg) != before

@@ -78,3 +78,19 @@ def test_sample_utility_falls_back_to_default_utility():
     u = _sample_utility({"omega": LeverDist("fixed", value=0.5)}, np.random.default_rng(0))
     assert (u.omega, u.status, u.eta, u.lam) == (0.5, 0.0, 0.0, 2.25)
     assert 0.8 <= u.theta <= 1.2
+
+
+def test_schedule_validation():
+    """M2: at_tick must lie in [0, n_ticks); the only trigger is end_warning; exactly one of
+    at_tick / on_trigger."""
+    from hmarket.sim.config import ScheduleSpec
+
+    SimConfig(schedules=[ScheduleSpec("s0", "markup", 0.5, at_tick=0),
+                         ScheduleSpec("s0", "markup", 0.5, at_tick=359)])
+    for bad in (dict(at_tick=360), dict(at_tick=-1), dict(on_trigger="midpoint"),
+                dict(), dict(at_tick=5, on_trigger="end_warning"), dict(at_tick=2.5)):
+        with pytest.raises(ValueError):
+            SimConfig(schedules=[ScheduleSpec("s0", "markup", 0.5, **bad)])
+    with pytest.raises(ValueError):  # also when loaded from a dict
+        config_from_dict({"n_ticks": 24, "schedules": [
+            {"target": "s0", "lever": "markup", "value": 0.5, "at_tick": 24}]})

@@ -1,20 +1,23 @@
 """Latin-hypercube sweeps with held-out tags; also the command line entry point.
 
     python -m hmarket.sweeps.run --base configs/base.yaml --sweep configs/sweeps/example.yaml \
-        --out results/<name> [--workers N]
+        --out results/<name> [--workers N] [--overwrite]
 
 Sweep YAML fields:
 - `name`: sweep name for the `sweep` tag (default: the sweep file's stem).
 - `n_points`, `seeds_per_point`, `sweep_seed`.
 - `factors: {dotted.path: [lo, hi] | [v1, v2, ...]}`: a pair of numbers is a continuous LHS
-  range; a longer list, or any non-numbers (strings, booleans, dicts), is categorical and takes
-  index floor(u * len). A number set under `*.levers.*` or `*.utility.*` becomes a fixed LeverDist.
+  range (rounded to an int when the base value at that path is an int, e.g. `economy.stock`;
+  lever and utility values are never rounded); a longer list, or any non-numbers (strings,
+  booleans, dicts), is categorical and takes index floor(u * len). A number set under
+  `*.levers.*` or `*.utility.*` becomes a fixed LeverDist.
 - `heldout: [{dotted.path: value | [lo, hi]}]`: a run is held out when all paths of any one
   entry match (a pair of numbers matches values in [lo, hi]).
 
 Each config gets `tags = {sweep, point, heldout: "true"|"false"}` and seed `1000 * point + k`.
 `--out` receives one run directory per run, `sweep.yaml` and `index.csv` (point, seed, tags,
 run_dir relative to `--out`). Runs are deterministic per (config, seed), whatever the worker count.
+Existing run directories are an error unless `--overwrite`.
 """
 from __future__ import annotations
 
@@ -74,8 +77,21 @@ def is_heldout(cfg_dict: dict, heldout: list[dict]) -> bool:
                for cond in heldout)
 
 
+def _as_int_like(base_value: Any, path: str, v: Any) -> Any:
+    """A continuous draw for an int config field is rounded to an int (ints stay ints); counts
+    must stay non-negative, and population sizes and run lengths positive."""
+    if not (isinstance(base_value, int) and not isinstance(base_value, bool) and _is_number(v)):
+        return v
+    v = int(round(v))
+    least = 1 if path.split(".")[-1] in ("n", "n_ticks", "ticks_per_minute") else 0
+    if v < least:
+        raise ValueError(f"sweep factor {path} drew {v}; must be >= {least}")
+    return v
+
+
 def plan_sweep(base: SimConfig, sweep: dict) -> list[SimConfig]:
-    """One config per (point, seed), point-major."""
+    """One config per (point, seed), point-major. A continuous range on a field whose base value
+    is an int (e.g. economy.stock) draws rounded ints."""
     factors: dict[str, list] = dict(sweep.get("factors") or {})
     n_points = int(sweep["n_points"])
     heldout = list(sweep.get("heldout") or [])
@@ -89,6 +105,8 @@ def plan_sweep(base: SimConfig, sweep: dict) -> list[SimConfig]:
         d = dump_config(base)
         for (path, values), ui in zip(factors.items(), u[i]):
             v = _factor_value(values, ui)
+            if _is_range(values) and not _is_lever_path(path):
+                v = _as_int_like(_get_dotted(d, path), path, v)
             if _is_lever_path(path) and _is_number(v):
                 v = {"dist": "fixed", "a": 2.0, "b": 2.0, "value": float(v)}
             _set_dotted(d, path, v)
@@ -100,18 +118,19 @@ def plan_sweep(base: SimConfig, sweep: dict) -> list[SimConfig]:
     return cfgs
 
 
-def _run_one(job: tuple[dict, str]) -> str:
+def _run_one(job: tuple[dict, str, bool]) -> str:
     """Pool worker (module level, so it pickles under spawn): run one config, return its dir."""
     from hmarket.run import run_simulation
-    cfg_dict, out = job
-    return str(run_simulation(config_from_dict(cfg_dict), Path(out)))
+    cfg_dict, out, overwrite = job
+    return str(run_simulation(config_from_dict(cfg_dict), Path(out), overwrite=overwrite))
 
 
-def run_configs(cfgs: list[SimConfig], out: Path, workers: int = 1) -> list[Path]:
+def run_configs(cfgs: list[SimConfig], out: Path, workers: int = 1,
+                overwrite: bool = False) -> list[Path]:
     """Run every config into `out`; returns run directories in input order. Configs travel to
     workers as plain dicts and each run seeds only from its own config, so results do not depend
-    on `workers`."""
-    jobs = [(dump_config(c), str(out)) for c in cfgs]
+    on `workers`. `overwrite` is passed to run_simulation."""
+    jobs = [(dump_config(c), str(out), overwrite) for c in cfgs]
     if workers <= 1:
         return [Path(_run_one(j)) for j in jobs]
     with multiprocessing.get_context("spawn").Pool(workers) as pool:
@@ -137,13 +156,14 @@ def main(argv: list[str] | None = None) -> Path:
     ap.add_argument("--sweep", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--overwrite", action="store_true", help="replace existing run directories")
     args = ap.parse_args(argv)
     sweep = yaml.safe_load(args.sweep.read_text()) or {}
     sweep.setdefault("name", args.sweep.stem)
     cfgs = plan_sweep(load_config(args.base), sweep)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "sweep.yaml").write_text(yaml.safe_dump(sweep, sort_keys=False))
-    index = write_index(cfgs, run_configs(cfgs, args.out, args.workers), args.out)
+    index = write_index(cfgs, run_configs(cfgs, args.out, args.workers, args.overwrite), args.out)
     print(f"{len(cfgs)} runs; index: {index}")
     return index
 

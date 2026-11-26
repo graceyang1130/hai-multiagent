@@ -133,3 +133,14 @@ def test_calibration_configs():
                 ("preset:build_then_milk", "truthfulness"): (0.0, 180),
                 ("preset:build_then_milk", "unit_honesty"): (0.0, 180),
             }
+
+
+def test_int_fields_get_int_draws():
+    """M3: a continuous range on an int config field draws ints; counts must stay positive."""
+    cfgs = plan({"economy.stock": [2, 10], "buyers.n": [4, 30]}, 10)
+    stock = [c.economy.stock for c in cfgs]
+    assert all(type(s) is int and 2 <= s <= 10 for s in stock)
+    assert len(set(stock)) > 3
+    assert all(type(c.buyers.n) is int for c in cfgs)
+    with pytest.raises(ValueError):
+        plan({"buyers.n": [-5, 0.4]}, 4)

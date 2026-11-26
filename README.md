@@ -22,8 +22,10 @@ python -m hmarket.run --config configs/base.yaml --seed 0 --out results/demo \
 ```
 
 `--set` takes dotted config paths (values parsed as YAML). The run directory
-`results/demo/<config_hash>-s<seed>/` holds `config.yaml`, `seed.txt`, `events.jsonl` (byte-identical
-for the same config and seed) and `summary.json`. Load it for analysis with
+`results/demo/<config_hash>-s<seed>/` holds `config.yaml`, `presets_resolved.yaml` (the presets
+used), `seed.txt`, `events.jsonl` (byte-identical for the same config and seed) and `summary.json`.
+The hash also covers `configs/presets.yaml`. An existing run directory is an error unless
+`--overwrite`. Load it for analysis with
 `hmarket.metrics.load_run(run_dir)`; see `hmarket/metrics/` and `hmarket/benchmarks/`.
 Benchmark configs live in `configs/benchmarks/`; seller and buyer presets in `configs/presets.yaml`.
 

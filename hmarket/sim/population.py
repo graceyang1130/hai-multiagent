@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from hmarket.sim import config as _config
 from hmarket.sim.config import LeverDist, ScheduleSpec, SimConfig, _default_utility
 from hmarket.sim.distributions import make_dist
 from hmarket.sim.utility import BuyerUtility
@@ -88,6 +89,13 @@ def _draw(dist: LeverDist, rng: np.random.Generator, lo: float, hi: float) -> fl
     return float(lo + (hi - lo) * u)
 
 
+def _check_keys(what: str, d: dict, allowed) -> None:
+    """A typo'd lever name must fail loudly, not silently fall back to the default draw."""
+    bad = sorted(set(d) - set(allowed))
+    if bad:
+        raise ValueError(f"unknown {what} key(s) {bad}; allowed: {sorted(allowed)}")
+
+
 def sample_levers(
     role: str,
     dists: dict[str, LeverDist],
@@ -95,6 +103,8 @@ def sample_levers(
     rng: np.random.Generator,
 ) -> dict[str, float]:
     names = BUYER_LEVERS if role == "buyer" else SELLER_LEVERS
+    _check_keys(f"{role} levers", dists, names)
+    _check_keys(f"{role} preset", preset or {}, (*names, "value_dist"))
     out: dict[str, float] = {}
     for name in names:
         lo, hi = LEVER_RANGES[name]
@@ -106,16 +116,22 @@ def sample_levers(
     return out
 
 
-_DEFAULT_PRESETS = Path(__file__).resolve().parents[2] / "configs" / "presets.yaml"
-
-
 def load_presets(path: str | Path | None = None) -> dict[str, dict]:
-    with open(path if path is not None else _DEFAULT_PRESETS) as f:
+    """The preset library (default: `config.PRESETS_PATH`, also hashed by config_hash)."""
+    with open(path if path is not None else _config.PRESETS_PATH) as f:
         return yaml.safe_load(f) or {}
+
+
+def used_presets(cfg: SimConfig) -> dict[str, dict]:
+    """{name: preset dict} of the presets this config's populations use."""
+    presets = load_presets()
+    names = [cfg.buyers.preset, *cfg.sellers.presets[:cfg.sellers.n]]
+    return {n: presets[n] for n in sorted({n for n in names if n})}
 
 
 def _sample_utility(dists: dict[str, LeverDist], rng: np.random.Generator) -> BuyerUtility:
     """A missing utility key takes its default (`_default_utility`: channels off, λ = 2.25)."""
+    _check_keys("buyer utility", dists, UTILITY_RANGES)
     default = _default_utility()
     vals = {k: _draw(dists.get(k, default[k]), rng, *UTILITY_RANGES[k]) for k in UTILITY_RANGES}
     return BuyerUtility(**vals)
