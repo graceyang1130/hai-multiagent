@@ -66,4 +66,10 @@ while env.agents:
 ```
 
 `MarketParallelEnv` is a PettingZoo `ParallelEnv`; uncontrolled agents are the default lever
-agents. Training data from event logs: `hmarket.data.dataset.load_transitions(run_dirs)`.
+agents. Training data from event logs: `hmarket.data.dataset.load_transitions(run_dirs)` gives
+one row per (run, agent, wake); `to_arrays(df)` encodes `obs`, `reward`, `heldout`, the env
+`action` re-encoded from the logged decision events (`encode_action`, the inverse of the env's
+action decoding) and `action_prob`. `action_prob` is the probability the agent's own policy gave
+to the stochastic draws it logged that wake: for lever buyers only the purchase-or-wait choice,
+for lever sellers the product of their logged draws (see `hmarket/agents/lever_seller.py`); it is
+not the probability of the encoded `action`. LLM agents log none (NaN).

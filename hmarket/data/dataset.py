@@ -1,5 +1,11 @@
 """Training data from event logs: one row per (run, agent, wake) with the observation, the
-decision events, the product of the logged action probabilities and the attributed reward."""
+decision events, the product of the logged action probabilities and the attributed reward.
+
+`action_prob` is the probability the agent's own policy gave to the stochastic outcomes it
+logged for that wake (Ruling R28): for a lever buyer that is only its purchase-or-wait choice
+(its report and gossip draws are not logged); for a lever seller the product of its logged
+draws (facetious moves, inflation, ad, sabotage, recipients). It is NOT the probability of the
+encoded env `action` (`to_arrays`), which is a best-effort re-encoding of the logged events."""
 from __future__ import annotations
 
 import math
@@ -9,10 +15,13 @@ import numpy as np
 import pandas as pd
 
 from hmarket.events.writer import read_events
+from hmarket.sim.config import EconomyConfig, SimConfig
+from hmarket.sim.population import AgentSpec
 from hmarket.sim.types import (
     Activity, BoardEntry, Listing, Message, MsgFields, MsgKind, Observation, PurchaseRecord, Unit,
 )
-from hmarket.wrappers.rl_env import encode_observation
+from hmarket.sim.utility import BuyerUtility
+from hmarket.wrappers.rl_env import encode_action, encode_observation
 
 # (event type, field naming the acting agent)
 _DECISION_EVENTS = {"purchase": "buyer", "list": "seller", "reprice": "seller", "rate": "buyer",
@@ -44,6 +53,8 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> tuple[list[dict], dict[s
     observes: dict[tuple[str, int], dict] = {}
     decisions: dict[tuple[str, int], dict] = {}
     rewards: dict[str, list[tuple[int, float]]] = {}
+    levers: dict[str, dict[str, float]] = {}  # in effect now (lever_change events applied)
+    levers_at: dict[tuple[str, int], dict[str, float]] = {}
     last_tick = 0
     for ev in read_events(run_dir / "events.jsonl"):
         typ, tick = ev["type"], ev["tick"]
@@ -51,8 +62,12 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> tuple[list[dict], dict[s
         if typ == "run_start":
             cfg = ev["config"]
             specs = {a["agent_id"]: a for a in ev["agents"]}
+            levers = {a: dict(sp.get("levers", {})) for a, sp in specs.items()}
+        elif typ == "lever_change":
+            levers[ev["agent"]] = {**levers.get(ev["agent"], {}), ev["lever"]: ev["new"]}
         elif typ == "wake":
             wakes.setdefault(ev["agent"], []).append(tick)
+            levers_at[(ev["agent"], tick)] = dict(levers.get(ev["agent"], {}))
         elif typ == "observe":
             observes[(ev["agent"], tick)] = ev
         elif typ == "reward":
@@ -83,9 +98,10 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> tuple[list[dict], dict[s
                 "kind": spec["kind"], "obs": ob["obs"], "decision": dec,
                 "action_prob": _action_prob(ob.get("action_probs", {})),
                 "reward": sum(r for rt, r in rw if start <= rt < end),
-                "levers": spec["levers"], "heldout": heldout,
+                "levers": levers_at.get((aid, t), spec["levers"]), "heldout": heldout,
                 "endowment": econ.get("endowment", 100.0), "stock": econ.get("stock", 3),
-                "n_sellers": cfg.get("sellers", {}).get("n"),
+                "n_sellers": cfg.get("sellers", {}).get("n"), "spec": spec,
+                "value_range": tuple(econ.get("value_range", (0.0, 20.0))),
             })
     return rows, unattributed
 
@@ -95,7 +111,11 @@ def load_transitions(run_dirs: list[Path], roles: set[str] | None = None) -> pd.
     [its tick, its next wake) contains it; rewards before an agent's first wake (e.g. a seller
     paid while asleep) go to its first row, so row rewards sum to the run totals. Agents that
     never wake get no rows; their reward totals (summed over runs) are returned in
-    `df.attrs["unattributed_rewards"]` ({agent_id: total}, empty if none)."""
+    `df.attrs["unattributed_rewards"]` ({agent_id: total}, empty if none).
+
+    `levers` are the levers in effect at that wake (the spec's, with the run's lever_change
+    events applied). `action_prob`: see the module docstring. `spec` is the agent's logged
+    AgentSpec dict (for θ, cost, value mean)."""
     rows, unattributed = [], {}
     for d in run_dirs:
         r, u = _load_run(d, roles)
@@ -104,7 +124,7 @@ def load_transitions(run_dirs: list[Path], roles: set[str] | None = None) -> pd.
             unattributed[aid] = unattributed.get(aid, 0.0) + tot
     df = pd.DataFrame(rows, columns=[
         "run_id", "tick", "agent_id", "role", "kind", "obs", "decision", "action_prob", "reward",
-        "levers", "heldout", "endowment", "stock", "n_sellers"])
+        "levers", "heldout", "endowment", "stock", "n_sellers", "spec", "value_range"])
     df.attrs["unattributed_rewards"] = unattributed
     return df
 
@@ -122,16 +142,47 @@ def _to_obs(d: dict) -> Observation:
            "own_sales": [tuple(s) for s in d["own_sales"]]})
 
 
-def to_arrays(df: pd.DataFrame, max_listings: int = 32, max_inbox: int = 16) -> dict[str, np.ndarray]:
-    """obs (n, obs_dim) float32, reward (n,), action_prob (n,) with NaN for None, heldout (n,)."""
-    obs = [encode_observation(_to_obs(r.obs), max_listings, max_inbox, n_sellers=r.n_sellers,
-                              endowment=r.endowment, stock=r.stock)
-           for r in df.itertuples()]
+def _agent_spec(d: dict, levers: dict) -> AgentSpec:
+    """The logged AgentSpec dict as an AgentSpec, with the levers in effect at the wake."""
+    util = d.get("utility")
+    return AgentSpec(**{**d, "levers": dict(levers),
+                        "utility": BuyerUtility(**util) if util else None})
+
+
+_BUYER_ACTIONS = ("choice", "rate", "gossip", "gossip_value")
+_SELLER_ACTIONS = ("price_mult", "claim_inflation", "sabotage")
+
+
+def to_arrays(df: pd.DataFrame, max_listings: int = 32, max_inbox: int = 16) -> dict:
+    """obs (n, obs_dim) float32, reward (n,), action_prob (n,) with NaN for None, heldout (n,),
+    and action: {field: float64 array} with every buyer and seller action field (`encode_action`
+    of the row's decision events; discrete fields as floats), NaN in rows of the other role.
+    Seller fields are (n, max stock); slots beyond a run's stock are NaN."""
+    n = len(df)
+    width = int(df["stock"].max()) if n else 0
+    action = {k: np.full(n, np.nan) for k in (*_BUYER_ACTIONS, "sabotage")}
+    action.update(price_mult=np.full((n, width), np.nan),
+                  claim_inflation=np.full((n, width), np.nan))
+    obs = []
+    for i, r in enumerate(df.itertuples()):
+        o, spec = _to_obs(r.obs), _agent_spec(r.spec, r.levers)
+        obs.append(encode_observation(o, max_listings, max_inbox, n_sellers=r.n_sellers,
+                                      endowment=r.endowment, stock=r.stock, spec=spec,
+                                      value_hi=r.value_range[1]))
+        cfg = SimConfig(economy=EconomyConfig(stock=r.stock, value_range=r.value_range))
+        a = encode_action(r.decision, o, r.role, max_listings, spec=spec, cfg=cfg)
+        for k, v in a.items():
+            v = np.ravel(v).astype(np.float64)
+            if k in ("price_mult", "claim_inflation"):
+                action[k][i, :len(v)] = v
+            else:
+                action[k][i] = v[0]
     return {
         "obs": np.stack(obs).astype(np.float32) if obs else np.zeros((0, 0), np.float32),
         "reward": df["reward"].to_numpy(np.float64),
         "action_prob": df["action_prob"].astype(float).to_numpy(np.float64),
         "heldout": df["heldout"].to_numpy(bool),
+        "action": action,
     }
 
 

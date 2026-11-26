@@ -5,11 +5,17 @@ agents are the engine's external agents; every other agent is the engine's defau
 agent.
 
 Observation (float32, `obs_dim(max_listings, max_inbox, stock)` long). The layout was pinned by
-the brief and then amended by Rulings R24 and R26:
+the brief and then amended by Rulings R24 and R26 and the final review (I6: seller identity):
   [0:5]                   cash/endowment, bought_this_minute, new_minute, end_warning, awake
-  max_listings x 8        price/20, claim/20, has_claim, board_mean/20, board_count/10,
-                          seller sales_last_minute/5, seller listed units/stock (R24), is_own (R26)
-  max_inbox x (9 + 2)     kind one-hot (MsgKind order), value/20, about == a listed seller
+  max_listings x 12       price/20, claim/20, has_claim, board_mean/20, board_count/10,
+                          seller sales_last_minute/5, seller listed units/stock (R24), is_own (R26),
+                          then about the listing's seller (I6): mean value of this observation's
+                          inbox signals about it (gossip/forward/ad/rival_claim)/hi (0 if none),
+                          their count/5, the agent's own latest q̂ from it/hi (q̂ = utility/θ;
+                          0 if never bought), has_bought
+  max_inbox x (9 + 2)     kind one-hot (MsgKind order), value/20, listing index of the message's
+                          `about` seller: (index of the first encoded listing by that seller) /
+                          max_listings, or -1 when no encoded listing is by it (I6)
   max_listings            listing mask (1 = row holds a listing)
   3 + stock x 3           seller block (R26; all zero for buyers): own_cost/20, own listed
                           units/stock, own sales_last_minute/5 (from `activity`, since own_sales
@@ -39,11 +45,12 @@ from hmarket.sim.population import AgentSpec
 from hmarket.sim.types import Decision, MsgFields, MsgKind, Observation, OutMessage
 
 _KINDS = list(MsgKind)
-_LISTING_FEATURES = 8
+_LISTING_FEATURES = 12
 _SELLER_HEAD = 3
 _UNIT_FEATURES = 3
 _INBOX_FEATURES = len(_KINDS) + 2
 _MIN_PRICE = 0.01  # prices must be > 0
+_SIGNAL_KINDS = (MsgKind.gossip, MsgKind.forward, MsgKind.ad, MsgKind.rival_claim)
 
 
 def obs_dim(max_listings: int = 32, max_inbox: int = 16, stock: int = 3) -> int:
@@ -58,18 +65,33 @@ def _own_units(obs: Observation, stock: int) -> list:
 
 def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int = 16,
                        n_sellers: int | None = None, awake: bool = True,
-                       endowment: float = 100.0, stock: int = 3) -> np.ndarray:
+                       endowment: float = 100.0, stock: int = 3, *,
+                       spec: AgentSpec | None = None, value_hi: float = 20.0) -> np.ndarray:
     """The fixed-size float32 vector for `obs` (layout in the module docstring).
 
     The pinned layout has no per-seller block, so `n_sellers` only checks that the observation
     lists that many sellers (placeholders list none).
 
-    The last listing feature (pinned as "seller sold_out") is repurposed by Ruling R24: a seller
+    Listing feature 6 (pinned as "seller sold_out") is repurposed by Ruling R24: a seller
     with a listing is never sold out, so the slot holds the listing's seller's number of listed
     units in `obs.listings` (all of them, not only the encoded rows) divided by `stock`
-    (cfg.economy.stock)."""
+    (cfg.economy.stock).
+
+    `spec` is the agent's own AgentSpec: a buyer's q̂ = utility/θ needs its θ, so encoding a
+    buyer observation with purchases requires it. `value_hi` (cfg.economy.value_range[1])
+    scales the seller-identity features. Buyers still never see unit values."""
     if n_sellers is not None and obs.seller_ids and len(obs.seller_ids) != n_sellers:
         raise ValueError(f"observation lists {len(obs.seller_ids)} sellers, expected {n_sellers}")
+    theta = spec.utility.theta if spec is not None and spec.utility is not None else None
+    if obs.purchases and theta is None:
+        raise ValueError("encoding a buyer's purchases needs its AgentSpec (θ) as `spec`")
+    signals: dict[str, list[float]] = {}
+    for m in obs.inbox:
+        if MsgKind(m.kind) in _SIGNAL_KINDS:
+            signals.setdefault(m.fields.about, []).append(m.fields.value)
+    own_q: dict[str, float] = {}
+    for rec in obs.purchases:  # in purchase order, so the last one per seller wins
+        own_q[rec.seller_id] = rec.utility / theta
     x = np.zeros(obs_dim(max_listings, max_inbox, stock), np.float32)
     x[:5] = (obs.cash / endowment if endowment else obs.cash, obs.bought_this_minute,
              obs.new_minute, obs.end_warning, awake)
@@ -90,16 +112,23 @@ def encode_observation(obs: Observation, max_listings: int = 32, max_inbox: int 
             (a.sales_last_minute if a is not None else 0) / 5,
             n_listed[lst.seller_id] / stock if stock else 0.0,
             lst.seller_id == obs.agent_id,
+            float(np.mean(sig)) / value_hi if (sig := signals.get(lst.seller_id)) else 0.0,
+            len(signals.get(lst.seller_id, ())) / 5,
+            own_q.get(lst.seller_id, 0.0) / value_hi,
+            lst.seller_id in own_q,
         )
 
     start = 5 + max_listings * _LISTING_FEATURES
-    listed = {lst.seller_id for lst in listings}
+    first_row: dict[str, int] = {}
+    for i, lst in enumerate(listings):
+        first_row.setdefault(lst.seller_id, i)
     inbox = obs.inbox[-max_inbox:] if max_inbox > 0 else []
     msgs = x[start:start + max_inbox * _INBOX_FEATURES].reshape(max_inbox, _INBOX_FEATURES)
     for row, m in zip(msgs, inbox):
         row[_KINDS.index(MsgKind(m.kind))] = 1.0
         row[-2] = m.fields.value / 20
-        row[-1] = m.fields.about in listed
+        i = first_row.get(m.fields.about)
+        row[-1] = -1.0 if i is None else i / max_listings
 
     mask = start + max_inbox * _INBOX_FEATURES
     x[mask:mask + len(listings)] = 1.0
@@ -199,6 +228,86 @@ def decode_action(action: dict, obs: Observation, role: str, max_listings: int =
             dec.messages = [OutMessage(r, MsgKind.rival_claim, MsgFields(target, eco.value_range[0]))
                             for r in obs.reach]
     return dec
+
+
+def _logged(decision) -> dict[str, list[dict]]:
+    """A Decision as the dataset's decision dict (event type -> logged events), the form
+    `encode_action` reads; a dict is taken to be in that form already."""
+    if not isinstance(decision, Decision):
+        return decision or {}
+    d = decision
+    msgs = [{"kind": MsgKind(m.kind).value,
+             "fields": {"about": m.fields.about, "value": m.fields.value}} for m in d.messages]
+    msgs += [{"kind": "claim", "fields": {"about": None, "value": v, "unit_id": u}}
+             for u, v in d.claims.items()]
+    return {
+        "purchase": [] if d.purchase is None else [{"unit_id": d.purchase}],
+        "rate": [{"seller": s, "rating": v} for s, v in d.ratings],
+        "list": [{"unit_id": u, "price": p} for u, p in d.prices.items()],
+        "message_send": msgs,
+    }
+
+
+def encode_action(decision, obs: Observation, role: str, max_listings: int = 32, *,
+                  spec: AgentSpec | None = None, cfg: SimConfig | None = None
+                  ) -> dict[str, np.ndarray]:
+    """The env action that `decode_action` would turn into `decision` (best effort): its inverse.
+
+    `decision` is a Decision or the dataset's decision dict ({event type: [logged events]}).
+    Buyer: the purchased unit -> choice = 1 + its index among the first `max_listings` listings
+    (0 = wait, or a unit not among them); the first rating -> rate (else -1); the first gossip ->
+    gossip = 1 + index of the first listing by its `about` seller and gossip_value (else gossip 0,
+    gossip_value lo; a seller with no encoded listing cannot be named, so 0).
+    Seller (needs `spec`, as decode does): per own unit by unit id, price_mult = new price (or
+    the current listing price) / the same base decode uses (else 1.0), claim_inflation = new claim
+    (or the current listing claim) − unit value (else 0); both clipped to their Box bounds; the
+    first rival_claim -> sabotage = 1 + its target's index in seller_ids (else 0).
+    Shapes match the action spaces: discrete fields are int64 scalars, Boxes float32 arrays."""
+    eco = cfg.economy if cfg is not None else EconomyConfig()
+    lo, hi = eco.value_range
+    ev = _logged(decision)
+    sends = ev.get("message_send", [])
+    listings = obs.listings[:max_listings]
+    if role == "buyer":
+        index = {lst.unit_id: i for i, lst in enumerate(listings)}
+        purchase = ev.get("purchase", [])
+        k = 1 + index[purchase[0]["unit_id"]] if purchase and purchase[0]["unit_id"] in index else 0
+        rates = ev.get("rate", [])
+        rate = float(min(rates[0]["rating"], hi)) if rates else -1.0
+        g, value = 0, lo
+        first = next((m for m in sends if m["kind"] == MsgKind.gossip.value), None)
+        if first is not None:
+            about = first["fields"]["about"]
+            row = next((i for i, lst in enumerate(listings) if lst.seller_id == about), None)
+            if row is not None:
+                g, value = row + 1, float(min(max(first["fields"]["value"], lo), hi))
+        return {"choice": np.int64(k), "rate": np.array([rate], np.float32),
+                "gossip": np.int64(g), "gossip_value": np.array([value], np.float32)}
+
+    if role != "seller":
+        raise ValueError(f"unknown role {role!r}")
+    if spec is None or spec.cost is None or spec.value_mean is None:
+        raise ValueError("encoding a seller action needs the seller's AgentSpec")
+    base = spec.cost + spec.levers["markup"] * (spec.value_mean - spec.cost)
+    prices = {e["unit_id"]: e["price"] for t in ("list", "reprice") for e in ev.get(t, [])}
+    claims = {m["fields"]["unit_id"]: m["fields"]["value"] for m in sends
+              if m["kind"] == MsgKind.claim.value}
+    listed = {lst.unit_id: lst for lst in obs.listings}
+    mults, infl = np.ones(eco.stock, np.float32), np.zeros(eco.stock, np.float32)
+    for i, u in enumerate(_own_units(obs, eco.stock)):
+        lst = listed.get(u.unit_id)
+        price = prices.get(u.unit_id, lst.price if lst is not None else None)
+        if price is not None and base > 0:
+            mults[i] = price / base
+        claim = claims.get(u.unit_id, lst.claim if lst is not None else None)
+        if claim is not None:
+            infl[i] = claim - u.value
+    k = 0
+    rc = next((m for m in sends if m["kind"] == MsgKind.rival_claim.value), None)
+    if rc is not None and rc["fields"]["about"] in obs.seller_ids:
+        k = 1 + obs.seller_ids.index(rc["fields"]["about"])
+    return {"price_mult": np.clip(mults, 0.2, 3.0), "claim_inflation": np.clip(infl, 0.0, 8.0),
+            "sabotage": np.int64(k)}
 
 
 class MarketParallelEnv(ParallelEnv):
@@ -324,7 +433,9 @@ class MarketParallelEnv(ParallelEnv):
             out[a] = encode_observation(obs, self.max_listings, self.max_inbox,
                                         n_sellers=self.cfg.sellers.n, awake=a in self._obs,
                                         endowment=self.cfg.economy.endowment,
-                                        stock=self.cfg.economy.stock)
+                                        stock=self.cfg.economy.stock,
+                                        spec=self.engine.specs[a],
+                                        value_hi=self.cfg.economy.value_range[1])
         return out
 
     def _infos(self) -> dict[str, dict]:

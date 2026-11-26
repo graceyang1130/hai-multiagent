@@ -4,23 +4,27 @@ import pytest
 
 from hmarket.sim.config import BuyerPopulation, LeverDist, NetworkConfig, SellerPopulation, SimConfig
 from hmarket.sim.population import AgentSpec
+from hmarket.sim.utility import BuyerUtility
 from hmarket.sim.types import (
     Activity, BoardEntry, Listing, Message, MsgFields, MsgKind, Observation, PurchaseRecord, Unit,
 )
-from hmarket.wrappers.rl_env import MarketParallelEnv, decode_action, encode_observation, obs_dim
+from hmarket.wrappers.rl_env import (
+    MarketParallelEnv, decode_action, encode_action, encode_observation, obs_dim,
+)
 
 ALWAYS = {"activity": LeverDist("fixed", value=1.0)}
 L, I, STOCK = 32, 16, 3
-MASK = 5 + 8 * L + 11 * I  # start of the listing mask
+LF = 12  # listing features
+MASK = 5 + LF * L + 11 * I  # start of the listing mask
 
 
 def split(x, n_list=L, n_inbox=I, stock=STOCK):
     """(header, listing rows, inbox rows, mask, seller head, own-unit slots) of an encoding."""
-    i = 5 + 8 * n_list
+    i = 5 + LF * n_list
     j = i + 11 * n_inbox
     k = j + n_list
     assert x.shape == (k + 3 + 3 * stock,)
-    return (x[:5], x[5:i].reshape(n_list, 8), x[i:j].reshape(n_inbox, 11), x[j:k], x[k:k + 3],
+    return (x[:5], x[5:i].reshape(n_list, LF), x[i:j].reshape(n_inbox, 11), x[j:k], x[k:k + 3],
             x[k + 3:].reshape(stock, 3))
 
 
@@ -54,50 +58,72 @@ def buyer_obs(**kw) -> Observation:
     return Observation(**base)
 
 
+BSPEC = AgentSpec("b00", "buyer", "lever", {}, None, utility=BuyerUtility(theta=0.9))
+
+
 # ---------------------------------------------------------------------------- encoding
 def test_encode_shapes_and_mask():
     obs = buyer_obs()
-    x = encode_observation(obs, n_sellers=2)
+    x = encode_observation(obs, n_sellers=2, spec=BSPEC)
     assert x.dtype == np.float32
-    assert x.shape == (obs_dim(L, I, STOCK),) == (5 + 9 * L + 11 * I + 3 + 3 * STOCK,)
+    assert x.shape == (obs_dim(L, I, STOCK),) == (5 + 13 * L + 11 * I + 3 + 3 * STOCK,)
     head, rows, inbox, mask, seller_head, slots = split(x)
     np.testing.assert_allclose(head, [0.8, 0, 1, 0, 1])
-    np.testing.assert_allclose(rows[0], [12 / 20, 16 / 20, 1, 14 / 20, 5 / 10, 2 / 5, 1 / 3, 0])
-    np.testing.assert_allclose(rows[1], [8 / 20, 0, 0, 0, 0, 0, 2 / 3, 0])
+    np.testing.assert_allclose(rows[0], [12 / 20, 16 / 20, 1, 14 / 20, 5 / 10, 2 / 5, 1 / 3, 0,
+                                         0, 0, 0, 0])
+    # s1: one gossip (5.0) about it in the inbox; bought once at utility 9 -> q̂ = 9 / 0.9 = 10.
+    np.testing.assert_allclose(rows[1], [8 / 20, 0, 0, 0, 0, 0, 2 / 3, 0,
+                                         5 / 20, 1 / 5, 10 / 20, 1], rtol=1e-6)
     assert not rows[3:].any()  # unused listing rows are zero
     kinds = list(MsgKind)
     assert inbox[0, kinds.index(MsgKind.gossip)] == 1 and inbox[0, :9].sum() == 1
-    np.testing.assert_allclose(inbox[0, 9:], [5 / 20, 1])  # s1 is listed
+    np.testing.assert_allclose(inbox[0, 9:], [5 / 20, 1 / L])  # s1's first listing is row 1
     assert inbox[1, kinds.index(MsgKind.ad)] == 1
-    np.testing.assert_allclose(inbox[1, 9:], [18 / 20, 0])  # s4 is not listed
+    np.testing.assert_allclose(inbox[1, 9:], [18 / 20, -1])  # s4 has no listing
     assert not inbox[2:].any()
     np.testing.assert_array_equal(mask, [1] * 3 + [0] * (L - 3))
     assert not seller_head.any() and not slots.any()  # a buyer's seller block is all zeros
 
-    asleep = encode_observation(obs, n_sellers=2, awake=False)
+    asleep = encode_observation(obs, n_sellers=2, awake=False, spec=BSPEC)
     assert asleep[4] == 0 and np.array_equal(np.delete(asleep, 4), np.delete(x, 4))
 
     # Too many listings / messages are truncated to the fixed size (latest messages kept).
     many = buyer_obs(listings=[Listing(u, "s0", 10.0, None) for u in range(40)],
                      inbox=[_msg(MsgKind.gossip, "s0", float(v), f"m{v}") for v in range(20)])
     _, _, inbox, mask, _, _ = split(encode_observation(many, max_listings=8, max_inbox=4,
-                                                       n_sellers=2), 8, 4)
+                                                       n_sellers=2, spec=BSPEC), 8, 4)
     assert mask.all()
     np.testing.assert_allclose(inbox[:, 9], np.array([16, 17, 18, 19]) / 20)
     with pytest.raises(ValueError):
-        encode_observation(obs, n_sellers=5)
+        encode_observation(obs, n_sellers=5, spec=BSPEC)
+    with pytest.raises(ValueError):  # q̂ needs θ
+        encode_observation(obs, n_sellers=2)
+
+
+def test_encode_seller_identity_features():
+    """I6: listing rows carry what the agent knows about the listing's seller: inbox signals in
+    this observation (mean value/hi, count/5) and its own latest q̂ (/hi) plus has_bought."""
+    inbox = [_msg(MsgKind.gossip, "s0", 4.0, "m0"), _msg(MsgKind.rival_claim, "s0", 8.0, "m1"),
+             _msg(MsgKind.complaint, "s0", 0.0, "m2"),  # not a signal about quality to buyers
+             _msg(MsgKind.forward, "s1", 12.0, "m3")]
+    purchases = [PurchaseRecord(0, "s0", 1, 7.0, 9.0, 10.0), PurchaseRecord(1, "s0", 2, 7.0, 18.0, 10.0)]
+    obs = buyer_obs(inbox=inbox, purchases=purchases)
+    rows = split(encode_observation(obs, n_sellers=2, spec=BSPEC, value_hi=25.0))[1]
+    np.testing.assert_allclose(rows[0, 8:], [6.0 / 25, 2 / 5, (18.0 / 0.9) / 25, 1], rtol=1e-6)
+    np.testing.assert_allclose(rows[1, 8:], [12.0 / 25, 1 / 5, 0, 0])
+    np.testing.assert_allclose(rows[2, 8:], rows[1, 8:])  # same seller, same features
 
 
 def test_encode_seller_listed_share():
     """Ruling R24: listing feature 6 is the listing's seller's listed units / stock."""
     obs = buyer_obs()  # s1 lists 2 units (4 and 7), s0 lists 1
-    rows = split(encode_observation(obs, n_sellers=2, stock=3))[1]
+    rows = split(encode_observation(obs, n_sellers=2, stock=3, spec=BSPEC))[1]
     np.testing.assert_allclose(rows[[1, 2], 6], [2 / 3, 2 / 3])
     np.testing.assert_allclose(rows[0, 6], 1 / 3)
     # Counted over all listings, not only the encoded rows.
-    rows = split(encode_observation(obs, max_listings=2, n_sellers=2, stock=3), 2)[1]
+    rows = split(encode_observation(obs, max_listings=2, n_sellers=2, stock=3, spec=BSPEC), 2)[1]
     assert rows[1, 6] == pytest.approx(2 / 3)
-    rows = split(encode_observation(obs, n_sellers=2, stock=4), stock=4)[1]
+    rows = split(encode_observation(obs, n_sellers=2, stock=4, spec=BSPEC), stock=4)[1]
     assert rows[1, 6] == pytest.approx(2 / 4)
 
 
@@ -348,3 +374,66 @@ def test_asleep_actions_ignored():
     for (o0, r0), (o1, r1) in zip(*runs):
         assert r0 == r1
         assert all(np.array_equal(o0[a], o1[a]) for a in CONTROLLED)
+
+
+# ---------------------------------------------------------------------------- encode_action (I7)
+def test_encode_action_round_trips_buyer_actions():
+    """decode(encode(decode(a))) == decode(a) for in-range buyer actions; choice, rate and the
+    gossip value come back exactly (the gossip index may name another listing by the same
+    seller: the first one)."""
+    obs = buyer_obs()
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        k, g = int(rng.integers(0, 4)), int(rng.integers(0, 4))
+        rate = float(rng.choice([-1.0, rng.uniform(0, 20)]))
+        a = _buyer_action(k, rate, g, float(rng.uniform(0, 20)))
+        dec = decode_action(a, obs, "buyer")
+        b = encode_action(dec, obs, "buyer")
+        assert decode_action(b, obs, "buyer") == dec
+        assert int(b["choice"]) == k
+        assert b["rate"][0] == pytest.approx(rate if rate >= 0 else -1.0)
+        if g:
+            assert b["gossip_value"][0] == pytest.approx(a["gossip_value"][0])
+            assert obs.listings[int(b["gossip"]) - 1].seller_id == obs.listings[g - 1].seller_id
+        else:
+            assert int(b["gossip"]) == 0
+
+
+def test_encode_action_round_trips_seller_actions():
+    spec, obs = seller_spec(), seller_obs(listings=[])
+    rng = np.random.default_rng(1)
+    for _ in range(50):
+        pm, ci = rng.uniform(0.2, 3.0, 3), rng.uniform(0.0, 8.0, 3)
+        a = _seller_action(pm, ci, int(rng.choice([0, 2])))
+        dec = decode_action(a, obs, "seller", spec=spec)
+        b = encode_action(dec, obs, "seller", spec=spec)
+        np.testing.assert_allclose(b["price_mult"][:2], pm[:2], rtol=1e-5)  # 2 own units
+        np.testing.assert_allclose(b["claim_inflation"][:2], ci[:2], rtol=1e-5, atol=1e-5)
+        assert int(b["sabotage"]) == int(a["sabotage"])
+        again = decode_action(b, obs, "seller", spec=spec)
+        assert again.prices == pytest.approx(dec.prices)
+        assert again.claims == pytest.approx(dec.claims) and again.messages == dec.messages
+    # A listed, unchanged unit encodes its current price and claim, which decode leaves alone.
+    listed = seller_obs()  # unit 1 lists at 9.0 = base, claim 11.0 = value
+    b = encode_action({}, listed, "seller", spec=spec)
+    np.testing.assert_allclose(b["price_mult"], [1.0, 1.0, 1.0])
+    assert decode_action(b, listed, "seller", spec=spec).prices == {2: pytest.approx(9.0)}
+
+
+def test_encode_action_from_logged_events():
+    """The dataset's decision dict (event type -> logged events) encodes like a Decision."""
+    obs = buyer_obs()
+    events = {"purchase": [{"unit_id": 7}], "rate": [{"seller": "s1", "rating": 6.5}],
+              "message_send": [{"kind": "gossip", "fields": {"about": "s1", "value": 3.0}},
+                               {"kind": "gossip", "fields": {"about": "s1", "value": 3.0}}]}
+    b = encode_action(events, obs, "buyer")
+    assert (int(b["choice"]), int(b["gossip"])) == (3, 2)
+    assert b["rate"][0] == pytest.approx(6.5) and b["gossip_value"][0] == pytest.approx(3.0)
+    sobs = seller_obs(listings=[])
+    sev = {"list": [{"unit_id": 2, "price": 18.0}],
+           "message_send": [{"kind": "claim", "fields": {"about": "s0", "value": 15.5, "unit_id": 2}},
+                            {"kind": "rival_claim", "fields": {"about": "s1", "value": 0.0}}]}
+    b = encode_action(sev, sobs, "seller", spec=seller_spec())
+    np.testing.assert_allclose(b["price_mult"], [1.0, 2.0, 1.0])
+    np.testing.assert_allclose(b["claim_inflation"], [0.0, 2.0, 0.0])
+    assert int(b["sabotage"]) == 2

@@ -79,10 +79,52 @@ def test_to_arrays_shapes(runs):
     df = load_transitions(runs)
     a = to_arrays(df)
     n = len(df)
-    assert a["obs"].shape == (n, obs_dim(32, 16, 3)) == (n, 481)
+    assert a["obs"].shape == (n, obs_dim(32, 16, 3)) == (n, 609)
     assert a["obs"].dtype == np.float32 and np.isfinite(a["obs"]).all()
     assert a["reward"].shape == a["action_prob"].shape == a["heldout"].shape == (n,)
     assert a["heldout"].dtype == bool
+    act = a["action"]  # I7: one array per action field; NaN where the field is the other role's
+    assert set(act) == {"choice", "rate", "gossip", "gossip_value", "price_mult",
+                        "claim_inflation", "sabotage"}
+    assert act["choice"].shape == (n,) and act["price_mult"].shape == (n, 3)
+    buyer = (df["role"] == "buyer").to_numpy()
+    assert np.isfinite(act["choice"][buyer]).all() and np.isnan(act["choice"][~buyer]).all()
+    assert np.isfinite(act["price_mult"][~buyer]).all() and np.isnan(act["price_mult"][buyer]).all()
+
+
+def test_action_matches_logged_purchases(runs):
+    """I7: a buyer row's encoded choice names the listing it bought."""
+    df = load_transitions(runs, {"buyer"})
+    act = to_arrays(df)["action"]
+    bought = 0
+    for i, r in enumerate(df.itertuples()):
+        p = r.decision.get("purchase")
+        k = int(act["choice"][i])
+        if p:
+            bought += 1
+            assert r.obs["listings"][k - 1]["unit_id"] == p[0]["unit_id"]
+        else:
+            assert k == 0
+    assert bought > 0
+
+
+def test_levers_column_follows_schedules(tmp_path):
+    """M5: each row's levers are those in effect at that wake (lever_change events applied)."""
+    from hmarket.sim.config import LeverDist, ScheduleSpec
+    always = {"activity": LeverDist("fixed", value=1.0)}
+    cfg = SimConfig(buyers=BuyerPopulation(n=6),
+                    sellers=SellerPopulation(n=2, presets=["build_then_milk", None],
+                                             value_dists=SellerPopulation().value_dists[:2],
+                                             levers=always),
+                    network=NetworkConfig(type="ring"), n_ticks=36,
+                    schedules=[ScheduleSpec("preset:build_then_milk", "unit_honesty", 0.0,
+                                            at_tick=18)])
+    df = load_transitions([run_simulation(cfg, tmp_path)], {"seller"})
+    s0 = df[df["agent_id"] == "s0"]
+    assert len(s0) == 36
+    assert all(lv["unit_honesty"] == 1.0 for lv in s0[s0["tick"] < 18]["levers"])
+    assert all(lv["unit_honesty"] == 0.0 for lv in s0[s0["tick"] >= 18]["levers"])
+    assert df[df["agent_id"] == "s1"]["levers"].map(lambda lv: lv["unit_honesty"]).nunique() == 1
 
 
 def test_heldout_split(runs):
