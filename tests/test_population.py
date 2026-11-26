@@ -75,3 +75,8 @@ def test_llm_ids_kind():
     kinds = {s.agent_id: s.kind for s in build_population(cfg, np.random.default_rng(0))}
     assert kinds["b01"] == "llm" and kinds["s2"] == "llm"
     assert kinds["b00"] == "lever" and kinds["s0"] == "lever"
+
+
+def test_load_presets_independent_of_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert "honest" in load_presets()

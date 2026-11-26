@@ -106,8 +106,11 @@ def sample_levers(
     return out
 
 
-def load_presets(path: str | Path = "configs/presets.yaml") -> dict[str, dict]:
-    with open(path) as f:
+_DEFAULT_PRESETS = Path(__file__).resolve().parents[2] / "configs" / "presets.yaml"
+
+
+def load_presets(path: str | Path | None = None) -> dict[str, dict]:
+    with open(path if path is not None else _DEFAULT_PRESETS) as f:
         return yaml.safe_load(f) or {}
 
 
