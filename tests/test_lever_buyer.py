@@ -9,7 +9,7 @@ from hmarket.agents.base import BaseAgent
 from hmarket.agents.lever_buyer import LeverBuyer
 from hmarket.events.writer import dumps
 from hmarket.sim.config import (
-    BuyerPopulation, LeverDist, NetworkConfig, SellerPopulation, SimConfig,
+    BuyerPopulation, ChannelConfig, LeverDist, NetworkConfig, SellerPopulation, SimConfig,
 )
 from hmarket.sim.engine import Engine
 from hmarket.sim.population import BUYER_LEVERS, AgentSpec
@@ -214,3 +214,79 @@ def test_forwarding_terminates_on_cycle(max_hops):
     reasons = {e["reason"] for e in ev if e["type"] == "invalid_decision"}
     assert reasons <= {"max_hops", "unit_gone"}
     assert ("max_hops" in reasons) == (max_hops < 6)
+
+
+# --------------------------------------------------------------------------- R10, R11, summary
+def test_herding_applied_once_per_minute():
+    act = {"s0": Activity(3, False), "s1": Activity(1, False)}
+    b = make_buyer(herding=1.0)
+    b.act(make_obs(new_minute=True, activity=act))
+    mu, tau = b.beliefs.mu("s0"), b.beliefs.tau("s0")
+    assert mu > 10.0  # s0 has the larger share of sales
+    b.act(make_obs(activity=act))  # same minute, same activity
+    assert b.beliefs.mu("s0") == pytest.approx(mu) and b.beliefs.tau("s0") == pytest.approx(tau)
+    b.act(make_obs(new_minute=True, activity=act))  # next minute: applied again
+    assert b.beliefs.tau("s0") > tau
+
+
+def test_price_signal_applied_once_per_minute():
+    recs = [PurchaseRecord(i, "s1", i, p, utility=q, expectation=10.0)
+            for i, (p, q) in enumerate([(2.0, 4.0), (6.0, 8.0), (10.0, 12.0)])]
+    b = make_buyer(price_signal_reliance=1.0)
+    b.act(make_obs(purchases=recs, bought_this_minute=True))  # learn the purchases first
+    tau = b.beliefs.tau("s0")
+    lst = [Listing(9, "s0", 14.0, None)]
+    b.act(make_obs(new_minute=True, purchases=recs, listings=lst, bought_this_minute=True))
+    tau1 = b.beliefs.tau("s0")
+    assert tau1 > tau
+    b.act(make_obs(purchases=recs, listings=lst, bought_this_minute=True))
+    assert b.beliefs.tau("s0") == pytest.approx(tau1)
+
+
+def _channel_run(channels, pass_channels):
+    levers = {k: LeverDist("fixed", value=v) for k, v in NEUTRAL.items()}
+    for k in ("gossip_rate", "rating_rate", "complain_rate", "forward_rate"):
+        levers[k] = LeverDist("fixed", value=1.0)
+    cfg = SimConfig(
+        n_ticks=120, channels=channels,
+        buyers=BuyerPopulation(n=6, levers=levers),
+        sellers=SellerPopulation(n=1, presets=[None],
+                                 value_dists=[{"type": "normal", "mu": 8, "sigma": 4}],
+                                 levers={"activity": LeverDist("fixed", value=1.0)}),
+        network=NetworkConfig(type="ring", params={"k": 2}),
+    )
+
+    def factory(spec, rng):
+        if spec.role == "buyer":
+            return LeverBuyer(spec, rng, cfg.economy.value_range, cfg.sellers.n,
+                              channels=cfg.channels if pass_channels else None)
+        return ListingSeller(spec, rng)
+
+    log = MemWriter()
+    Engine(cfg, factory, writer=log).run()
+    return log.events
+
+
+def test_respects_disabled_channels():
+    off = ChannelConfig(ratings_enabled=False, gossip_enabled=False, complaints_enabled=False)
+
+    def disabled(ev):
+        return [e for e in ev if e["type"] == "invalid_decision"
+                and e["reason"] == "channel_disabled" and e["agent"].startswith("b")]
+
+    blind = _channel_run(off, pass_channels=False)  # without the config the buyer tries anyway
+    assert {e["action"].split("[")[0] for e in disabled(blind)} == {"ratings", "messages"}
+    ev = _channel_run(off, pass_channels=True)
+    assert any(e["type"] == "purchase" for e in ev)
+    assert disabled(ev) == []
+    assert not [e for e in ev if e["type"] in ("rate", "message_send")]
+
+
+def test_belief_summary_json_safe():
+    b = make_buyer()
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", 19.0)]))
+    summary = b.belief_summary()
+    assert json.loads(dumps(summary)) == summary
+    assert set(summary["beliefs"]) == {"s0", "s1"}
+    mu, tau = summary["beliefs"]["s0"]
+    assert mu == pytest.approx(b.beliefs.mu("s0")) and tau == pytest.approx(b.beliefs.tau("s0"))

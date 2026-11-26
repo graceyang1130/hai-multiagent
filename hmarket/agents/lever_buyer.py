@@ -3,6 +3,8 @@
 Each `act` runs, in order: forgetting on a new minute, learning from new purchases (and scoring
 the sources that reported on that seller), the rating board, the inbox, herding on activity,
 price as signal, the logit choice, reports about the latest new purchase, and forwarding.
+Herding and price signal are applied once per observed minute, on the observation carrying
+`new_minute` (Ruling R10). With `channels` given, disabled channels are not used (Ruling R11).
 
 A purchase is reported when its PurchaseRecord is first seen (the next observation after the
 purchase), since the engine only counts it as experience from then on.
@@ -16,6 +18,7 @@ import numpy as np
 
 from hmarket.agents.base import BaseAgent
 from hmarket.agents.beliefs import BeliefBook, TrustBook, certainty_equivalent
+from hmarket.sim.config import ChannelConfig
 from hmarket.sim.population import AgentSpec
 from hmarket.sim.types import (
     Decision, Listing, MsgFields, MsgKind, Observation, OutMessage, PurchaseRecord,
@@ -44,8 +47,14 @@ def _softmax(z: np.ndarray) -> np.ndarray:
 
 class LeverBuyer(BaseAgent):
     def __init__(self, spec: AgentSpec, rng: np.random.Generator,
-                 value_range: tuple[float, float], n_sellers: int):
+                 value_range: tuple[float, float], n_sellers: int,
+                 channels: ChannelConfig | None = None):
         super().__init__(spec, rng)
+        ch = channels if channels is not None else ChannelConfig()  # None: all enabled
+        self._can_rate = ch.ratings_enabled
+        self._can_gossip = ch.gossip_enabled
+        self._can_complain = ch.complaints_enabled
+        self._seller_ids: list[str] = []
         lo, hi = value_range
         self.span = float(hi - lo)
         self.n_sellers = int(n_sellers)
@@ -64,6 +73,7 @@ class LeverBuyer(BaseAgent):
     # ------------------------------------------------------------------ act
     def act(self, obs: Observation) -> Decision:
         dec = Decision()
+        self._seller_ids = list(obs.seller_ids)
         for s in obs.seller_ids:
             self.beliefs.mu(s)  # every seller starts at the prior, so decay covers them all
         if obs.new_minute:
@@ -74,14 +84,21 @@ class LeverBuyer(BaseAgent):
         latest = self._learn_purchases(obs)
         self._read_board(obs)
         self._read_inbox(obs)
-        self._herd(obs)
-        self._price_signal(obs)
+        if obs.new_minute:
+            self._herd(obs)
+            self._price_signal(obs)
         if not obs.bought_this_minute:
             self._choose(obs, dec)
         if latest is not None:
             self._report(obs, *latest, dec)
-        self._forward(obs, dec)
+        if self._can_gossip:
+            self._forward(obs, dec)
         return dec
+
+    def belief_summary(self) -> dict:
+        """{"beliefs": {seller: [mu, tau]}} for the observe event (JSON-safe floats)."""
+        return {"beliefs": {s: [float(self.beliefs.mu(s)), float(self.beliefs.tau(s))]
+                            for s in self._seller_ids}}
 
     # ------------------------------------------------------------------ learning
     def _note_scarcity(self, obs: Observation) -> None:
@@ -212,8 +229,9 @@ class LeverBuyer(BaseAgent):
 
     def _report(self, obs: Observation, rec: PurchaseRecord, qhat: float, dec: Decision) -> None:
         lv, s = self.levers, rec.seller_id
-        gossip = self.rng.random() < lv["gossip_rate"] and bool(obs.neighbors)
-        rate = self.rng.random() < lv["rating_rate"]
+        gossip = (self._can_gossip and self.rng.random() < lv["gossip_rate"]
+                  and bool(obs.neighbors))
+        rate = self._can_rate and self.rng.random() < lv["rating_rate"]
         m = self._report_value(s, qhat) if gossip or rate else None
         kinds = []
         if gossip:
@@ -225,7 +243,8 @@ class LeverBuyer(BaseAgent):
         if rate:
             dec.ratings.append((s, m))
             kinds.append("rating")
-        if qhat < rec.expectation - TRUST_EPS and self.rng.random() < lv["complain_rate"]:
+        if (self._can_complain and qhat < rec.expectation - TRUST_EPS
+                and self.rng.random() < lv["complain_rate"]):
             dec.messages.append(OutMessage(s, MsgKind.complaint, MsgFields(s, float(qhat))))
             kinds.append("complaint")
         if kinds:
