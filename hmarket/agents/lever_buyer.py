@@ -1,0 +1,257 @@
+"""The lever buyer (spec 5.1): the default bounded-rational buyer, whose behavior is set by levers.
+
+Each `act` runs, in order: forgetting on a new minute, learning from new purchases (and scoring
+the sources that reported on that seller), the rating board, the inbox, herding on activity,
+price as signal, the logit choice, reports about the latest new purchase, and forwarding.
+
+A purchase is reported when its PurchaseRecord is first seen (the next observation after the
+purchase), since the engine only counts it as experience from then on.
+"""
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import numpy as np
+
+from hmarket.agents.base import BaseAgent
+from hmarket.agents.beliefs import BeliefBook, TrustBook, certainty_equivalent
+from hmarket.sim.population import AgentSpec
+from hmarket.sim.types import (
+    Decision, Listing, MsgFields, MsgKind, Observation, OutMessage, PurchaseRecord,
+)
+
+# Constants (call).
+SIGMA_E = 3.0  # sd of one experience around the seller's mean, q̂ scale
+TAU_RATING = TAU_GOSSIP = 1 / 9
+TAU_HERD = TAU_PRICE = 1 / 16
+TRUST_EPS = 2.0  # a report within this of own q̂ counts as accurate
+EXPLORE_C = 2.0
+LIE_GAIN = 2.0
+N_CE_SAMPLES = 64
+
+BOARD = "board"  # trust source id of the rating board
+_SIGNAL_KINDS = (MsgKind.gossip, MsgKind.forward, MsgKind.ad, MsgKind.rival_claim)
+_RUMOR_KINDS = (MsgKind.gossip, MsgKind.forward)
+_REPORT_GRID = np.arange(-6.0, 7.0)  # report offsets from q̂
+_SCARCITY_MINUTES = 5
+
+
+def _softmax(z: np.ndarray) -> np.ndarray:
+    e = np.exp(z - z.max())
+    return e / e.sum()
+
+
+class LeverBuyer(BaseAgent):
+    def __init__(self, spec: AgentSpec, rng: np.random.Generator,
+                 value_range: tuple[float, float], n_sellers: int):
+        super().__init__(spec, rng)
+        lo, hi = value_range
+        self.span = float(hi - lo)
+        self.n_sellers = int(n_sellers)
+        self.theta = spec.utility.theta if spec.utility is not None else 1.0
+        self.beliefs = BeliefBook(prior_mu=(lo + hi) / 2)
+        self.trust = TrustBook()
+        self._n_seen = 0  # purchase records already learned from
+        self._residuals: dict[str, list[float]] = {}  # per seller: q̂ − μ before the update
+        self._pending: dict[str, list[tuple[str, float]]] = {}  # per seller: (source, report)
+        self._board_seen: dict[str, int] = {}  # per seller: rating count already used
+        self._heard: set[str] = set()  # rumor ids received
+        self._hearers: dict[str, set[str]] = {}  # rumor id -> neighbors that sent it to us
+        self._forwarded: set[str] = set()  # rumor ids already decided on
+        self._sold_out: deque[set[str]] = deque(maxlen=_SCARCITY_MINUTES)  # per observed minute
+
+    # ------------------------------------------------------------------ act
+    def act(self, obs: Observation) -> Decision:
+        dec = Decision()
+        for s in obs.seller_ids:
+            self.beliefs.mu(s)  # every seller starts at the prior, so decay covers them all
+        if obs.new_minute:
+            m = self.levers["memory"]
+            self.beliefs.decay(m)
+            self.trust.decay(m)
+        self._note_scarcity(obs)
+        latest = self._learn_purchases(obs)
+        self._read_board(obs)
+        self._read_inbox(obs)
+        self._herd(obs)
+        self._price_signal(obs)
+        if not obs.bought_this_minute:
+            self._choose(obs, dec)
+        if latest is not None:
+            self._report(obs, *latest, dec)
+        self._forward(obs, dec)
+        return dec
+
+    # ------------------------------------------------------------------ learning
+    def _note_scarcity(self, obs: Observation) -> None:
+        if obs.new_minute or not self._sold_out:
+            self._sold_out.append(set())
+        self._sold_out[-1].update(s for s, a in obs.activity.items() if a.sold_out)
+
+    def _scarcity(self, seller: str) -> float:
+        if not self._sold_out:
+            return 0.0
+        return sum(seller in m for m in self._sold_out) / len(self._sold_out)
+
+    def _learn_purchases(self, obs: Observation) -> tuple[PurchaseRecord, float] | None:
+        new = obs.purchases[self._n_seen:]
+        self._n_seen = len(obs.purchases)
+        latest = None
+        for rec in new:
+            s, q = rec.seller_id, rec.utility / self.theta
+            self._residuals.setdefault(s, []).append(q - self.beliefs.mu(s))
+            self.beliefs.update(s, q, 1 / SIGMA_E**2, 1.0)
+            for src, v in self._pending.pop(s, []):
+                self.trust.score(src, abs(v - q) <= TRUST_EPS)
+            latest = (rec, q)
+        return latest
+
+    def _read_board(self, obs: Observation) -> None:
+        tr = self.trust.trust(BOARD)
+        for s, e in obs.board.items():
+            new = e.count - self._board_seen.get(s, 0)
+            self._board_seen[s] = e.count
+            if new > 0 and e.mean is not None:
+                self.beliefs.update(s, e.mean, TAU_RATING, new * tr)
+                self._pending.setdefault(s, []).append((BOARD, e.mean))
+
+    def _read_inbox(self, obs: Observation) -> None:
+        lv, sellers = self.levers, set(obs.seller_ids)
+        for m in obs.inbox:
+            rid = m.rumor_id
+            heard = rid in self._heard
+            self._heard.add(rid)
+            if m.kind in _RUMOR_KINDS:
+                self._hearers.setdefault(rid, set()).add(m.sender)
+            about, v = m.fields.about, m.fields.value
+            if m.kind not in _SIGNAL_KINDS or about not in sellers:
+                continue
+            if abs(v - self.beliefs.mu(about)) > lv["open_mindedness"] * self.span:
+                continue
+            w = (lv["rumor_susceptibility"] * self.trust.trust(m.sender)
+                 * (1 - lv["echo_dedup"] * heard))
+            self.beliefs.update(about, v, TAU_GOSSIP, w)
+            self._pending.setdefault(about, []).append((m.sender, v))
+
+    def _herd(self, obs: Observation) -> None:
+        h = self.levers["herding"]
+        total = sum(a.sales_last_minute for a in obs.activity.values())
+        if h <= 0 or total <= 0:
+            return
+        mu_market = float(np.mean([self.beliefs.mu(s) for s in obs.activity]))
+        for s, a in obs.activity.items():
+            share = a.sales_last_minute / total
+            self.beliefs.update(s, mu_market + (share - 1 / self.n_sellers) * self.span,
+                                TAU_HERD, h)
+
+    def _price_signal(self, obs: Observation) -> None:
+        r = self.levers["price_signal_reliance"]
+        if r <= 0 or len(obs.purchases) < 3:
+            return
+        p = np.array([rec.price for rec in obs.purchases])
+        q = np.array([rec.utility for rec in obs.purchases]) / self.theta
+        (a, b), *_ = np.linalg.lstsq(np.column_stack([np.ones_like(p), p]), q, rcond=None)
+        for lst in obs.listings:
+            self.beliefs.update(lst.seller_id, a + b * lst.price, TAU_PRICE, r)
+
+    # ------------------------------------------------------------------ choice
+    def _wtp(self, seller: str) -> float:
+        """θ·CE over predictive samples around a Thompson draw μ̃, plus an exploration bonus."""
+        lv = self.levers
+        mu, tau = self.beliefs.mu(seller), self.beliefs.tau(seller)
+        sd = 1 / math.sqrt(tau)
+        mu_t = mu + lv["exploration"] * self.rng.standard_normal() * sd
+        res = self._residuals.get(seller, [])
+        if len(res) >= 3:
+            samples = mu_t + self.rng.choice(np.asarray(res), size=N_CE_SAMPLES)
+        else:
+            samples = mu_t + self.rng.normal(0.0, math.sqrt(1 / tau + SIGMA_E**2), N_CE_SAMPLES)
+        return (self.theta * certainty_equivalent(samples, lv["risk_aversion"])
+                + lv["exploration"] * EXPLORE_C * sd)
+
+    def _claim_shift(self, lst: Listing) -> float:
+        """claim_reliance·T(seller)·θ·(claim − μ), in utility units (0 without a claim)."""
+        if lst.claim is None:
+            return 0.0
+        s = lst.seller_id
+        return (self.levers["claim_reliance"] * self.trust.trust(s) * self.theta
+                * (lst.claim - self.beliefs.mu(s)))
+
+    def _choose(self, obs: Observation, dec: Decision) -> None:
+        """Logit choice over affordable listings plus waiting (score 0)."""
+        options = [lst for lst in obs.listings if lst.price <= obs.cash]
+        wtp: dict[str, float] = {}
+        scores = [0.0]
+        for lst in options:
+            if lst.seller_id not in wtp:
+                wtp[lst.seller_id] = self._wtp(lst.seller_id)
+            scores.append(wtp[lst.seller_id] + self._claim_shift(lst) - lst.price)
+        probs = _softmax(self.levers["rationality"] * np.array(scores))
+        k = int(self.rng.choice(len(probs), p=probs))
+        dec.action_probs["purchase"] = float(probs[k])
+        if k == 0:
+            return
+        lst = options[k - 1]
+        s = lst.seller_id
+        dec.purchase = lst.unit_id
+        dec.purchase_expectation = float(self.beliefs.mu(s) + self._claim_shift(lst) / self.theta)
+        if lst.claim is not None:  # the claim is a report from the seller, scored on experience
+            self._pending.setdefault(s, []).append((s, float(lst.claim)))
+
+    # ------------------------------------------------------------------ reports
+    def _report_value(self, seller: str, qhat: float) -> float:
+        """m = q̂ + d, d on the grid {−6..6}, softmax(rationality·U(m)) with
+        U(m) = LIE_GAIN·scarcity·max(0, q̂ − m) − |m − q̂|/(1 − truthfulness + 1e-3)."""
+        lv = self.levers
+        d = _REPORT_GRID
+        u = (LIE_GAIN * self._scarcity(seller) * np.maximum(0.0, -d)
+             - np.abs(d) / (1 - lv["truthfulness"] + 1e-3))
+        probs = _softmax(lv["rationality"] * u)
+        return float(qhat + d[int(self.rng.choice(len(d), p=probs))])
+
+    def _report(self, obs: Observation, rec: PurchaseRecord, qhat: float, dec: Decision) -> None:
+        lv, s = self.levers, rec.seller_id
+        gossip = self.rng.random() < lv["gossip_rate"] and bool(obs.neighbors)
+        rate = self.rng.random() < lv["rating_rate"]
+        m = self._report_value(s, qhat) if gossip or rate else None
+        kinds = []
+        if gossip:
+            nb = obs.neighbors
+            idx = self.rng.choice(len(nb), size=math.ceil(len(nb) / 2), replace=False)
+            dec.messages += [OutMessage(nb[int(i)], MsgKind.gossip, MsgFields(s, m))
+                             for i in sorted(idx)]
+            kinds.append("gossip")
+        if rate:
+            dec.ratings.append((s, m))
+            kinds.append("rating")
+        if qhat < rec.expectation - TRUST_EPS and self.rng.random() < lv["complain_rate"]:
+            dec.messages.append(OutMessage(s, MsgKind.complaint, MsgFields(s, float(qhat))))
+            kinds.append("complaint")
+        if kinds:
+            dec.intent = {"kind": "+".join(kinds), "about": s,
+                          "planned_value": float(qhat if m is None else m),
+                          "own_qhat": float(qhat)}
+
+    # ------------------------------------------------------------------ forwarding
+    def _forward(self, obs: Observation, dec: Decision) -> None:
+        """One decision per rumor id; never back to the sender or another known hearer."""
+        lv, sellers = self.levers, set(obs.seller_ids)
+        for m in obs.inbox:
+            rid, about = m.rumor_id, m.fields.about
+            if m.kind not in _RUMOR_KINDS or rid in self._forwarded or about not in sellers:
+                continue
+            self._forwarded.add(rid)
+            novelty = abs(m.fields.value - self.beliefs.mu(about)) / self.span
+            p = min(1.0, lv["forward_rate"] * self.trust.trust(m.sender)
+                    * (1 + lv["novelty_boost"] * novelty))
+            if self.rng.random() >= p:
+                continue
+            known = self._hearers.get(rid, set())
+            to = [n for n in obs.neighbors if n != m.sender and n not in known]
+            if not to:
+                continue
+            sd = (1 - lv["truthfulness"]) * 1.0
+            v = float(m.fields.value + (self.rng.normal(0.0, sd) if sd > 0 else 0.0))
+            dec.messages += [OutMessage(n, MsgKind.forward, MsgFields(about, v),
+                                        forward_of=m.msg_id) for n in to]

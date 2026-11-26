@@ -1,0 +1,216 @@
+"""Task 9: the lever buyer (choice, reports, gossip intake, forwarding through the engine)."""
+import json
+from collections import defaultdict
+
+import numpy as np
+import pytest
+
+from hmarket.agents.base import BaseAgent
+from hmarket.agents.lever_buyer import LeverBuyer
+from hmarket.events.writer import dumps
+from hmarket.sim.config import (
+    BuyerPopulation, LeverDist, NetworkConfig, SellerPopulation, SimConfig,
+)
+from hmarket.sim.engine import Engine
+from hmarket.sim.population import BUYER_LEVERS, AgentSpec
+from hmarket.sim.types import (
+    Activity, Decision, Listing, Message, MsgFields, MsgKind, Observation, PurchaseRecord,
+)
+from hmarket.sim.utility import BuyerUtility
+
+# Neutral levers: no exploration, no risk aversion, no side channels, truthful, no forgetting.
+NEUTRAL = {
+    "activity": 1.0, "gossip_rate": 0.0, "truthfulness": 1.0, "forward_rate": 0.0,
+    "novelty_boost": 0.0, "rumor_susceptibility": 1.0, "open_mindedness": 1.0,
+    "echo_dedup": 0.0, "herding": 0.0, "price_signal_reliance": 0.0, "exploration": 0.0,
+    "rating_rate": 0.0, "complain_rate": 0.0, "claim_reliance": 0.0, "rationality": 1.0,
+    "risk_aversion": 0.0, "memory": 1.0,
+}
+assert set(NEUTRAL) == set(BUYER_LEVERS)
+
+
+def make_buyer(seed=0, theta=1.0, **levers) -> LeverBuyer:
+    spec = AgentSpec("b00", "buyer", "lever", {**NEUTRAL, **levers}, None,
+                     utility=BuyerUtility(theta))
+    return LeverBuyer(spec, np.random.default_rng(seed), (0.0, 20.0), 2)
+
+
+def make_obs(**kw) -> Observation:
+    base = dict(agent_id="b00", role="buyer", cash=100.0, new_minute=False, end_warning=False,
+                listings=[], inbox=[], board={}, activity={}, purchases=[],
+                bought_this_minute=False, neighbors=["b01", "b02"], seller_ids=["s0", "s1"])
+    base.update(kw)
+    return Observation(**base)
+
+
+def msg(msg_id, rumor_id, sender, about, value, kind=MsgKind.gossip) -> Message:
+    return Message(msg_id, kind, sender, "b00", MsgFields(about, value), "", rumor_id, sender,
+                   0, None, -1, -1)
+
+
+def reported_values(dec: Decision) -> list[float]:
+    vals = [m.fields.value for m in dec.messages if m.kind == MsgKind.gossip]
+    return vals + [v for _, v in dec.ratings]
+
+
+# --------------------------------------------------------------------------- choice
+def test_empty_market_waits():
+    b = make_buyer()
+    dec = b.act(make_obs())
+    assert dec.purchase is None
+    assert dec.action_probs["purchase"] == 1.0
+
+
+def test_buys_obvious_bargain():
+    bought = 0
+    for seed in range(50):
+        b = make_buyer(seed, rationality=5.0)
+        b.beliefs.update("s0", 15.0, 10.0, 1.0)  # believed to be about 15
+        dec = b.act(make_obs(listings=[Listing(7, "s0", 1.0, None)]))
+        if dec.purchase == 7:
+            bought += 1
+            assert dec.action_probs["purchase"] > 0.9
+            assert dec.purchase_expectation == pytest.approx(b.beliefs.mu("s0"))
+    assert bought / 50 > 0.9
+
+
+def test_no_choice_after_buying_this_minute():
+    b = make_buyer(rationality=5.0)
+    b.beliefs.update("s0", 15.0, 10.0, 1.0)
+    dec = b.act(make_obs(listings=[Listing(7, "s0", 1.0, None)], bought_this_minute=True))
+    assert dec.purchase is None and "purchase" not in dec.action_probs
+
+
+# --------------------------------------------------------------------------- reports
+REC = PurchaseRecord(order=0, seller_id="s0", unit_id=3, price=5.0, utility=12.0, expectation=10.0)
+
+
+def test_truthful_reports_honest():
+    for seed in range(30):
+        b = make_buyer(seed, truthfulness=1.0, gossip_rate=1.0, rating_rate=1.0)
+        dec = b.act(make_obs(purchases=[REC]))
+        vals = reported_values(dec)
+        assert vals, "gossip_rate = rating_rate = 1 must report"
+        assert all(abs(m - 12.0) < 1 for m in vals)
+        assert dec.intent["about"] == "s0" and dec.intent["own_qhat"] == pytest.approx(12.0)
+        json.loads(dumps({"intent": dec.intent}))  # JSON-serializable
+        # gossip goes to ceil(deg/2) = 1 neighbor
+        assert len([m for m in dec.messages if m.kind == MsgKind.gossip]) == 1
+        # reported once: the next observation (same history) reports nothing new
+        again = b.act(make_obs(purchases=[REC]))
+        assert not reported_values(again) and again.intent is None
+
+
+def test_liar_understates_scarce_seller():
+    diffs = []
+    for seed in range(40):
+        b = make_buyer(seed, truthfulness=0.0, gossip_rate=1.0, rationality=5.0)
+        sold_out = {"s0": Activity(2, True), "s1": Activity(0, False)}
+        for _ in range(5):  # five observed minutes, s0 sold out in all of them
+            b.act(make_obs(new_minute=True, activity=sold_out))
+        dec = b.act(make_obs(purchases=[REC], activity=sold_out))
+        diffs += [m - 12.0 for m in reported_values(dec)]
+    assert diffs and np.mean(diffs) < -1
+
+
+def test_complaint_when_disappointed():
+    rec = PurchaseRecord(0, "s0", 3, 5.0, utility=4.0, expectation=12.0)
+    dec = make_buyer(complain_rate=1.0).act(make_obs(purchases=[rec]))
+    (c,) = [m for m in dec.messages if m.kind == MsgKind.complaint]
+    assert c.recipient == "s0" and c.fields.about == "s0" and c.fields.value == pytest.approx(4.0)
+    # met expectations -> no complaint
+    dec = make_buyer(complain_rate=1.0).act(make_obs(purchases=[REC]))
+    assert not [m for m in dec.messages if m.kind == MsgKind.complaint]
+
+
+# --------------------------------------------------------------------------- gossip intake
+def test_susceptibility_zero_ignores_gossip():
+    b = make_buyer(rumor_susceptibility=0.0)
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", 19.0)]))
+    assert b.beliefs.mu("s0") == pytest.approx(10.0)
+    b = make_buyer(rumor_susceptibility=1.0)
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", 19.0)]))
+    assert b.beliefs.mu("s0") > 10.0
+
+
+def test_echo_dedup():
+    b = make_buyer(echo_dedup=1.0)
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", 19.0)]))
+    mu1 = b.beliefs.mu("s0")
+    assert mu1 > 10.0
+    b.act(make_obs(inbox=[msg("m2", "r1", "b02", "s0", 19.0, kind=MsgKind.forward)]))
+    assert b.beliefs.mu("s0") == pytest.approx(mu1)
+    # without dedup the echo moves the belief again
+    b = make_buyer(echo_dedup=0.0)
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", 19.0)]))
+    b.act(make_obs(inbox=[msg("m2", "r1", "b02", "s0", 19.0, kind=MsgKind.forward)]))
+    assert b.beliefs.mu("s0") > mu1
+
+
+# --------------------------------------------------------------------------- forwarding (engine)
+class ListingSeller(BaseAgent):
+    """Lists every unlisted unit it holds at a fixed low price."""
+
+    def act(self, obs):
+        listed = {lst.unit_id for lst in obs.listings}
+        return Decision(prices={u.unit_id: 3.0 for u in obs.own_units if u.unit_id not in listed})
+
+
+class MemWriter:
+    def __init__(self):
+        self.events = []
+
+    def write(self, ev):
+        self.events.append(json.loads(dumps(ev)))
+
+
+@pytest.mark.parametrize("max_hops", [10, 3])
+def test_forwarding_terminates_on_cycle(max_hops):
+    """A ring of 6 LeverBuyers (k=2: each buyer has 2 neighbors, so the ring is one cycle) that
+    always gossip and forward_rate 1, fed by one seller that keeps cheap units listed. Each rumor
+    starts as a gossip from a buyer who bought; every buyer decides once per rumor id and never
+    forwards back to the sender or another known hearer, so a rumor can go round the cycle at
+    most once: <= 6 forwards, each by a different buyer, every hop <= max_hops."""
+    buyer_levers = {k: LeverDist("fixed", value=v) for k, v in NEUTRAL.items()}
+    buyer_levers.update(
+        forward_rate=LeverDist("fixed", value=1.0), gossip_rate=LeverDist("fixed", value=1.0),
+        novelty_boost=LeverDist("fixed", value=1.0), truthfulness=LeverDist("fixed", value=0.5),
+    )
+    cfg = SimConfig(
+        n_ticks=240,
+        buyers=BuyerPopulation(n=6, levers=buyer_levers),
+        sellers=SellerPopulation(n=1, presets=[None],
+                                 value_dists=[{"type": "normal", "mu": 15, "sigma": 2}],
+                                 levers={"activity": LeverDist("fixed", value=1.0)}),
+        network=NetworkConfig(type="ring", params={"k": 2}, max_hops=max_hops),
+    )
+
+    def factory(spec, rng):
+        if spec.role == "buyer":
+            return LeverBuyer(spec, rng, cfg.economy.value_range, cfg.sellers.n)
+        return ListingSeller(spec, rng)
+
+    log = MemWriter()
+    eng = Engine(cfg, factory, writer=log)
+    eng.run()
+    ev = log.events
+    assert all(len(eng.network.neighbors(b)) == 2 for b in eng.specs if b.startswith("b"))
+
+    gossips = [e for e in ev if e["type"] == "message_send" and e["kind"] == "gossip"]
+    forwards = [e for e in ev if e["type"] == "message_send" and e["kind"] == "forward"]
+    assert gossips and forwards
+    by_rumor = defaultdict(list)
+    for e in forwards:
+        by_rumor[e["rumor_id"]].append(e)
+    for rid, fs in by_rumor.items():
+        assert len(fs) <= 6, rid
+        assert len({e["sender"] for e in fs}) == len(fs), rid  # each buyer forwards once
+        assert all(1 <= e["hop"] <= max_hops for e in fs), rid
+    assert max(len(fs) for fs in by_rumor.values()) >= 2  # rumors do travel
+
+    # The buyer respects the engine contract (reports only on experienced sellers, forwards only
+    # received messages to neighbors). Allowed rejections: the hop cap the buyer cannot see, and
+    # `unit_gone` when two buyers pick the same unit in one tick (apply order is random).
+    reasons = {e["reason"] for e in ev if e["type"] == "invalid_decision"}
+    assert reasons <= {"max_hops", "unit_gone"}
+    assert ("max_hops" in reasons) == (max_hops < 6)
