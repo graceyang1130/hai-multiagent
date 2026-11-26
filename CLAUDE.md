@@ -48,15 +48,34 @@ Course requirement: the project has to add new analysis, not just reimplement a 
 
 Record each decision here (or in `docs/decisions.md` once there are several), with a one-line reason.
 
-- [ ] **RL vs LLM agents.** Option 1 is RL policies with structured messages, where trust is
-      learned as weights. Option 2 is prompted LLM agents with free-text messages, which
-      allows richer gossip but costs more and makes "learning" depend on context history.
-- [ ] Market parameters (quality spread, production costs, buyer utilities) balanced so honest
-      and deceptive strategies actually compete.
-- [ ] Making messages carry information, so agents can't learn to ignore them and deception
-      stays observable.
-- [ ] Operational definitions and metrics for trust, deception, collusion, and market efficiency.
+- [x] **RL vs LLM agents: both supported.** RL policies via `hmarket.wrappers.rl_env.MarketParallelEnv`
+      (structured messages, fixed-size obs/actions) and prompted LLM agents via
+      `hmarket.wrappers.llm_agent` (free-text messages), on the same engine, log and metrics, so
+      the study can compare them. Which to train first is an experiment choice.
+- [ ] Market parameters balanced so honest and deceptive strategies compete: cost ratio and markup
+      calibrated (Status); supply/demand balance still pending (see below).
+- [x] Messages carry information: every message has structured `fields` plus text; ground-truth
+      labels (is_lie, is_lie_mean, is_sabotage, is_fabricated, is_distortion) come from fields,
+      and lever buyers score each source's reports against their own purchases. Whether they
+      stay informative at default seller message rates is a decision below.
+- [x] Operational definitions and metrics for trust, deception, diffusion and efficiency:
+      `hmarket/metrics/` (lie/fabrication/sabotage rates, trust calibration and reliance,
+      rumor reach/t50/depth, efficiency vs the MILP bound and vs a full-information run). Collusion
+      has no dedicated metric yet.
 - [ ] Compute: CS dept cluster or Oscar.
+
+### Decisions needed before experiments
+
+- **Supply/demand balance.** Defaults saturate demand (sell-through 0.96-0.98, buyers end with
+  ~11-18 of 100 cash), so trade share barely responds to reputation. Choose more buyer cash or
+  income, or less supply.
+- **Seller ad/sabotage message rates.** At defaults ~87% of a buyer's inbox is seller messages
+  (ads, rival claims), drowning buyer gossip. Choose lower default rates or a cap.
+- **Money valuation consistency.** Lever buyers price linearly (WTP vs price), but buyer reward
+  values money with CARA a = 0.01 (an extra unit is worth 0.37 at 100 cash). Align one to the other.
+- **Run length.** n_ticks is fixed (360), so learned agents can learn the hidden end. Decide
+  whether to randomize it per run.
+- **Qwen model.** Install and pin a model tag (`docs/llm-setup.md`); none is installed yet.
 
 ## Milestones
 
@@ -132,32 +151,20 @@ tests/                    pytest suite; -m slow = validation scenarios, -m llm =
 
 ## Status
 
-- 2026-11-25: Repo set up with source docs and lit. No code yet.
-- 2026-11-25: Lit review done (`docs/lit-notes.md`). Team chose **simulator first**: a lever-driven
-  testbed (gossip, sabotage, facetious pricing, rumor response, network diffusion); learned
-  agents come later through the same interface. Design doc: `docs/superpowers/specs/2026-11-25-market-simulator-design.md`
-  (5 s ticks, 360 per run, one purchase per buyer per minute, single good). Approved 2026-11-25. Plan written (`docs/superpowers/plans/2026-11-25-market-simulator.md`); next step: team review of plan, then build.
-- 2026-11-26: **Simulator built** (plan Tasks 1-18 on branch `simulator`): engine, lever agents,
-  event log + labels, metrics, benchmarks, LLM client/agent wrapper, PettingZoo env, transition
-  dataset, LHS sweeps with held-out tags, calibration. Usage in `README.md`.
-  - **Calibrated defaults** (`python -m hmarket.sweeps.calibrate`; grid cost_ratio
-    {0.3..0.6} x honest/milk markup {0.3, 0.5, 0.7}, 5 seeds, 2 honest + 2 build_then_milk
-    sellers with the same value dist N(12, 3), milkers switch truthfulness and unit_honesty to
-    0 at tick 180): all 12 points have milk/honest profit ratio in [0.8, 1.25] (0.98-1.19) and
-    differ by less than the seed noise (per-point SE 0.06-0.14). Chosen: **keep
-    `economy.cost_ratio = 0.5` and markup Beta(2, 2) (center 0.5); measured ratio 1.092**
-    (closest to 1: cost 0.3 / markup 0.3, 1.007). Results: `results/calibration/summary.json`.
-  - Known issues: the market is near demand saturation. Buyers end with ~11-18 of 100 cash at
-    defaults (7-10 in the calibration population), and units sold / units stocked is 0.96-0.98
-    at defaults (0.95-0.96 in calibration; earlier Task 11 estimate under another definition:
-    ~77%). Markup barely moves profit (sellers reprice toward selling
-    their restock), reputation shows up in prices more than in trade share, and milking is rarely
-    punished (ratio >= 1 at 11 of 12 points). Full-information efficiency at defaults is 0.743
-    (design aim 0.85). The placebo validation test has a thin margin.
-  - **LLM: the Qwen tag is not yet chosen or verified.** The config default is
-    `qwen2.5:7b-instruct`, but no model is installed or pinned (user approval pending); see
-    `docs/llm-setup.md` to pick and pin one.
-  - **Next step: train learned agents (RL via `MarketParallelEnv`, and/or LLM agents).**
-    Open items: pin a Qwen model; loosen demand saturation (more buyer cash/income or less
-    supply) so honesty and reputation affect trade share; decide RL vs LLM; run the study
-    sweeps and analysis for the paper.
+- 2026-11-25: Lit review done (`docs/lit-notes.md`); team chose **simulator first**. Design:
+  `docs/superpowers/specs/2026-11-25-market-simulator-design.md` (5 s ticks, 360 per run, one
+  purchase per buyer per minute, single good); plan `docs/superpowers/plans/2026-11-25-market-simulator.md`.
+- 2026-11-26: **Simulator built and reviewed** on branch `simulator` (plan Tasks 1-18, then a
+  whole-branch review fix wave): engine, lever agents, event log + labels, metrics, benchmarks,
+  LLM client/agent wrapper, PettingZoo env, transition dataset (obs, encoded actions, action
+  probabilities), LHS sweeps with held-out tags, calibration. Usage in `README.md`.
+  - **Calibrated defaults:** `economy.cost_ratio = 0.5`, markup Beta(2, 2); build_then_milk /
+    honest profit ratio 1.09 (all grid points 0.98-1.19). Results: `results/calibration/summary.json`
+    (computed before the fix wave; rerun `python -m hmarket.sweeps.calibrate` before relying on it).
+  - Known issues: demand saturation (above); full-information efficiency 0.743 vs the MILP bound
+    (design aim 0.85; the bound assumes unit-level knowledge, so also report
+    `efficiency_vs_full_info`); the placebo validation test has a thin margin.
+  - The fix wave changed run outputs: config hashes (now cover `configs/presets.yaml`), RL
+    `obs_dim` (481 -> 609 at defaults), LLM cache keys, and event labels/rumor ids. Old run
+    directories and caches are not comparable.
+  - **Next step:** settle "Decisions needed before experiments", then run the study sweeps.
