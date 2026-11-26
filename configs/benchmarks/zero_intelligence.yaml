@@ -1,0 +1,5 @@
+# Benchmark: every buyer uses the zero_intelligence preset. Everything else takes the base defaults.
+buyers:
+  preset: zero_intelligence
+tags:
+  benchmark: zero_intelligence

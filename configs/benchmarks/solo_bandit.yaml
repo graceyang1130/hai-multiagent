@@ -1,0 +1,9 @@
+# Benchmark: no ratings and no gossip; every buyer uses the solo_bandit preset (learns only
+# from its own purchases). Everything else takes the base defaults.
+channels:
+  ratings_enabled: false
+  gossip_enabled: false
+buyers:
+  preset: solo_bandit
+tags:
+  benchmark: solo_bandit

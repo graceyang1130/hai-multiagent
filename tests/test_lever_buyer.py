@@ -325,3 +325,18 @@ def test_price_signal_one_update_per_seller():
     b.act(make_obs(new_minute=True, purchases=recs, listings=lst, bought_this_minute=True))
     assert b.beliefs.mu("s0") == pytest.approx(ref.mu("s0"))
     assert b.beliefs.tau("s0") == pytest.approx(ref.tau("s0"))
+
+
+def test_full_information_initializes_beliefs():
+    """Given true means (full_information), beliefs start at μ = true mean, τ = 1/SIGMA_E²,
+    once: later observations do not reset them."""
+    from hmarket.agents.lever_buyer import SIGMA_E
+    b = make_buyer()
+    b.act(make_obs(true_means={"s0": 15.0, "s1": 6.0}))
+    assert b.beliefs.mu("s0") == pytest.approx(15.0)
+    assert b.beliefs.mu("s1") == pytest.approx(6.0)
+    assert b.beliefs.tau("s0") == pytest.approx(1 / SIGMA_E**2)
+    b.beliefs.update("s0", 5.0, 1.0, 1.0)
+    moved = b.beliefs.mu("s0")
+    b.act(make_obs(true_means={"s0": 15.0, "s1": 6.0}))
+    assert b.beliefs.mu("s0") == pytest.approx(moved)

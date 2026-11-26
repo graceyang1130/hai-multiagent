@@ -90,11 +90,6 @@ def test_step_returns_tick_result_and_done():
         eng.step()
 
 
-def test_factory_required():
-    with pytest.raises(ValueError):
-        Engine(SimConfig())
-
-
 def test_new_minute_flag_every_12_ticks():
     make, store = scripted_factory()
     Engine(awake_cfg(), make).run()

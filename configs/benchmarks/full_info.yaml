@@ -1,0 +1,8 @@
+# Benchmark: full information, honest sellers. Lever buyers start from the true means
+# (μ = true mean, τ = 1/SIGMA_E²). Everything else takes the base defaults.
+channels:
+  full_information: true
+sellers:
+  presets: [honest, honest, honest, honest, honest]
+tags:
+  benchmark: full_info

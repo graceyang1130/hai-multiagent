@@ -25,6 +25,9 @@ class BeliefBook:
     def tau(self, seller: str) -> float:
         return self._get(seller)[1]
 
+    def set(self, seller: str, mu: float, tau: float) -> None:
+        self._b[seller] = (float(mu), float(tau))
+
     def update(self, seller: str, y: float, tau_s: float, w: float) -> None:
         """Precision-weighted update: τ' = τ + w·τ_s, μ' = (τμ + wτ_s·y)/τ'."""
         mu, tau = self._get(seller)

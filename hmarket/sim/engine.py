@@ -20,6 +20,7 @@ from typing import Callable
 import numpy as np
 
 from hmarket.agents.base import Agent
+from hmarket.agents.factory import make_agent
 from hmarket.agents.text_render import TemplateRenderer
 from hmarket.events.labels import label_forward, label_report, label_rival_claim
 from hmarket.events.schema import SCHEMA_VERSION, make_event
@@ -121,9 +122,13 @@ class Engine:
         writer: EventWriter | None = None,
         external: set[str] = frozenset(),
         renderer=None,
+        llm_client=None,
     ):
         if agent_factory is None:
-            raise ValueError("agent_factory is required")
+            # Default: lever/null/llm agents from the spec kind. Sellers get θ̄ (Ruling R8),
+            # which reset() computes from the built buyer specs before creating any agent.
+            def agent_factory(spec: AgentSpec, rng: np.random.Generator) -> Agent:
+                return make_agent(spec, rng, cfg, llm_client, theta_bar=self._theta_bar)
         self.cfg = cfg
         self._factory = agent_factory
         self._writer = writer

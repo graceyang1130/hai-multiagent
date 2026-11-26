@@ -5,6 +5,8 @@ the sources that reported on that seller), the rating board, the inbox, herding 
 price as signal, the logit choice, reports about the latest new purchase, and forwarding.
 Herding and price signal are applied once per observed minute, on the observation carrying
 `new_minute` (Ruling R10). With `channels` given, disabled channels are not used (Ruling R11).
+Under full information (`obs.true_means` given), the first such observation sets each seller's
+belief to μ = true mean, τ = 1/SIGMA_E².
 
 A purchase is reported when its PurchaseRecord is first seen (the next observation after the
 purchase), since the engine only counts it as experience from then on.
@@ -70,11 +72,16 @@ class LeverBuyer(BaseAgent):
         self._hearers: dict[str, set[str]] = {}  # rumor id -> neighbors that sent it to us
         self._forwarded: set[str] = set()  # rumor ids already decided on
         self._sold_out: deque[set[str]] = deque(maxlen=_SCARCITY_MINUTES)  # per observed minute
+        self._informed = False  # beliefs set from true means (full information)
 
     # ------------------------------------------------------------------ act
     def act(self, obs: Observation) -> Decision:
         dec = Decision()
         self._seller_ids = list(obs.seller_ids)
+        if obs.true_means is not None and not self._informed:
+            self._informed = True
+            for s, mean in obs.true_means.items():
+                self.beliefs.set(s, mean, 1 / SIGMA_E**2)
         for s in obs.seller_ids:
             self.beliefs.mu(s)  # every seller starts at the prior, so decay covers them all
         if obs.new_minute:
