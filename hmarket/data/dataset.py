@@ -36,7 +36,7 @@ def _action_prob(probs: dict) -> float | None:
     return math.prod(vals)
 
 
-def _load_run(run_dir: Path, roles: set[str] | None) -> list[dict]:
+def _load_run(run_dir: Path, roles: set[str] | None) -> tuple[list[dict], dict[str, float]]:
     run_dir = Path(run_dir)
     specs: dict[str, dict] = {}
     cfg: dict = {}
@@ -64,12 +64,17 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> list[dict]:
     heldout = cfg.get("tags", {}).get("heldout") == "true"
     econ = cfg.get("economy", {})
     rows = []
+    unattributed = {}
+    for aid, rw in rewards.items():
+        if aid not in wakes and (roles is None or specs[aid]["role"] in roles):
+            unattributed[aid] = sum(r for _, r in rw)
     for aid, ticks in wakes.items():
         spec = specs[aid]
         if roles is not None and spec["role"] not in roles:
             continue
         rw = rewards.get(aid, [])
         for i, t in enumerate(ticks):
+            start = t if i else -1  # rewards before the first wake go to the first row
             end = ticks[i + 1] if i + 1 < len(ticks) else last_tick + 1
             dec = decisions.get((aid, t), {})
             ob = observes[(aid, t)]
@@ -77,19 +82,31 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> list[dict]:
                 "run_id": run_dir.name, "tick": t, "agent_id": aid, "role": spec["role"],
                 "kind": spec["kind"], "obs": ob["obs"], "decision": dec,
                 "action_prob": _action_prob(ob.get("action_probs", {})),
-                "reward": sum(r for rt, r in rw if t <= rt < end),
+                "reward": sum(r for rt, r in rw if start <= rt < end),
                 "levers": spec["levers"], "heldout": heldout,
                 "endowment": econ.get("endowment", 100.0), "stock": econ.get("stock", 3),
                 "n_sellers": cfg.get("sellers", {}).get("n"),
             })
-    return rows
+    return rows, unattributed
 
 
 def load_transitions(run_dirs: list[Path], roles: set[str] | None = None) -> pd.DataFrame:
-    rows = [r for d in run_dirs for r in _load_run(d, roles)]
-    return pd.DataFrame(rows, columns=[
+    """One row per (run, agent, wake). An agent's reward is attributed to the wake whose window
+    [its tick, its next wake) contains it; rewards before an agent's first wake (e.g. a seller
+    paid while asleep) go to its first row, so row rewards sum to the run totals. Agents that
+    never wake get no rows; their reward totals (summed over runs) are returned in
+    `df.attrs["unattributed_rewards"]` ({agent_id: total}, empty if none)."""
+    rows, unattributed = [], {}
+    for d in run_dirs:
+        r, u = _load_run(d, roles)
+        rows += r
+        for aid, tot in u.items():
+            unattributed[aid] = unattributed.get(aid, 0.0) + tot
+    df = pd.DataFrame(rows, columns=[
         "run_id", "tick", "agent_id", "role", "kind", "obs", "decision", "action_prob", "reward",
         "levers", "heldout", "endowment", "stock", "n_sellers"])
+    df.attrs["unattributed_rewards"] = unattributed
+    return df
 
 
 def _to_obs(d: dict) -> Observation:

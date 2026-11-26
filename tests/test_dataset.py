@@ -89,3 +89,50 @@ def test_heldout_split(runs):
     assert len(train) + len(held) == len(df) and len(train) > 0 and len(held) > 0
     assert not train["heldout"].any() and held["heldout"].all()
     assert set(held["run_id"]) == {runs[1].name}
+
+
+def _synthetic_run(tmp_path, wakes, rewards):
+    """A minimal hand-written log: agents s0 (seller) and b0 (buyer); `wakes` and `rewards` are
+    lists of (tick, agent[, reward])."""
+    from hmarket.events.writer import EventWriter
+    run = tmp_path / "synthetic"
+    totals = {"s0": 0.0, "b0": 0.0}
+    for _, a, r in rewards:
+        totals[a] += r
+    with EventWriter(run / "events.jsonl") as w:
+        w.write({"type": "run_start", "tick": 0, "config": {}, "agents": [
+            {"agent_id": "s0", "role": "seller", "kind": "lever", "levers": {}},
+            {"agent_id": "b0", "role": "buyer", "kind": "lever", "levers": {}}]})
+        for t in range(10):
+            for tick, a in wakes:
+                if tick == t:
+                    w.write({"type": "wake", "tick": t, "agent": a})
+                    w.write({"type": "observe", "tick": t, "agent": a, "obs": {},
+                             "action_probs": {}})
+            for tick, a, r in rewards:
+                if tick == t:
+                    w.write({"type": "reward", "tick": t, "agent": a, "reward": r})
+        w.write({"type": "run_end", "tick": 9, "totals": totals, "n_purchases": 0})
+    return run, totals
+
+
+def test_reward_before_first_wake_goes_to_first_row(tmp_path):
+    run, totals = _synthetic_run(
+        tmp_path, wakes=[(0, "b0"), (6, "s0"), (8, "s0")],
+        rewards=[(2, "s0", 3.0), (3, "b0", -1.0), (7, "s0", 1.5), (9, "s0", 0.5)])
+    df = load_transitions([run])
+    s0 = df[df["agent_id"] == "s0"].sort_values("tick")
+    assert list(s0["reward"]) == [3.0 + 1.5, 0.5]
+    assert df.attrs["unattributed_rewards"] == {}
+    for aid, tot in totals.items():
+        assert df[df["agent_id"] == aid]["reward"].sum() == pytest.approx(tot)
+
+
+def test_never_waking_agent_is_unattributed(tmp_path):
+    run, totals = _synthetic_run(tmp_path, wakes=[(0, "b0")],
+                                 rewards=[(2, "s0", 3.0), (4, "s0", 1.0), (5, "b0", 2.0)])
+    df = load_transitions([run])
+    assert set(df["agent_id"]) == {"b0"}
+    assert df.attrs["unattributed_rewards"] == {"s0": 4.0}
+    assert df["reward"].sum() + 4.0 == pytest.approx(sum(totals.values()))
+    assert load_transitions([run], {"buyer"}).attrs["unattributed_rewards"] == {}
