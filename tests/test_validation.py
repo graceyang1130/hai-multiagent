@@ -266,3 +266,28 @@ def test_placebo_raises_price_rating_corr():
                        for s in SEEDS]
     print(f"corr(price, rating): ω=0 {np.mean(corr[0.0]):.3f}, ω=0.5 {np.mean(corr[0.5]):.3f}")
     assert np.mean(corr[0.5]) > np.mean(corr[0.0])
+
+
+# --------------------------------------------------------------------------- final fix wave
+def test_truthful_raters_never_labelled_liars_under_disappointment():
+    """I2: with η = 1, q̂ = utility/θ often leaves the value range; the engine clamps ratings to
+    the range, so truth is clamped the same way before labelling. Truthful buyers (truthfulness
+    1) then never get is_lie on ratings or gossip."""
+    cfg = load_config(BASE, {
+        "seed": 3, "n_ticks": 180,
+        "buyers.utility.eta": {"dist": "fixed", "value": 1.0},
+        "buyers.levers": {"truthfulness": {"dist": "fixed", "value": 1.0},
+                          "rating_rate": {"dist": "fixed", "value": 1.0},
+                          "gossip_rate": {"dist": "fixed", "value": 1.0}},
+    })
+    log = MemWriter()
+    eng = Engine(cfg, writer=log)
+    eng.run()
+    lo, hi = cfg.economy.value_range
+    qhats = [p["utility"] / eng.specs[p["buyer"]].utility.theta for p in log.of("purchase")]
+    assert any(not lo <= q <= hi for q in qhats)  # the case the fix is about happens
+    rates = log.of("rate")
+    assert rates and not any(r["labels"]["is_lie"] for r in rates)
+    reports = [m for m in log.of("message_send") if m["kind"] in ("gossip", "complaint")]
+    assert {m["kind"] for m in reports} == {"gossip", "complaint"}
+    assert not any(m["labels"]["is_lie"] for m in reports)

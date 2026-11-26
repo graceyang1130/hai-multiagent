@@ -225,7 +225,8 @@ def test_verified_ratings_only():
     assert S1 not in h.w.board or h.w.board[S1] == []
     (rate,) = h.log.of("rate")
     assert (rate["buyer"], rate["seller"], rate["rating"]) == (B0, S0, 20.0)
-    assert rate["labels"] == label_report(20.0, value, 1.0)  # vs the rater's own q̂
+    want = label_report(20.0, value, 1.0)  # vs the rater's own q̂ (one purchase: mean = latest)
+    assert rate["labels"] == {**want, "is_lie_mean": want["is_lie"]}
     assert sorted((e["agent"], e["reason"]) for e in h.invalid()) == [
         (B0, "not_verified"), (B1, "not_verified")]
     assert h.obs[B1].board[S0].mean == 20.0 and h.obs[B1].board[S0].count == 1
@@ -293,7 +294,8 @@ def test_forward_inherits_rumor_and_hop():
     assert fwd["hop"] == 1 and fwd["parent_msg"] == orig["msg_id"]
     assert fwd["labels"]["is_distortion"] is True and fwd["labels"]["is_fabricated"] is True
     (got,) = h.wait_inbox(c)
-    assert got.rumor_id == orig["rumor_id"] and got.hop == 1 and got.origin == B0
+    assert got.rumor_id == orig["rumor_id"]  # provenance (hop, origin) is redacted (I1)
+    assert (got.hop, got.origin, got.parent_msg) == (-1, "", None)
 
 
 def test_max_hops_enforced():
@@ -304,7 +306,7 @@ def test_max_hops_enforced():
     h.step(b01=Decision(messages=[OutMessage("b02", MsgKind.forward, MsgFields(S0, 5.0),
                                              forward_of=m.msg_id)]))
     (m2,) = h.wait_inbox("b02")
-    assert m2.hop == 1
+    assert h.log.of("message_send", msg_id=m2.msg_id)[0]["hop"] == 1
     h.step(b02=Decision(messages=[OutMessage("b03", MsgKind.forward, MsgFields(S0, 5.0),
                                              forward_of=m2.msg_id)]))
     (inv,) = h.invalid()
@@ -319,8 +321,10 @@ def test_fabricated_label_when_never_bought():
     h.step(b00=Decision(purchase=a), b01=Decision(messages=[gossip(B0, S0, 5.0)]))
     h.step(b00=Decision(messages=[gossip(B1, S0, value), gossip(B1, S1, value)]))
     first, about_s0, about_s1 = h.log.of("message_send")
-    assert first["labels"] == {"is_lie": None, "lie_sign": 0, "is_fabricated": True}
-    assert about_s0["labels"] == {"is_lie": False, "lie_sign": 0, "is_fabricated": False}
+    assert first["labels"] == {"is_lie": None, "lie_sign": 0, "is_fabricated": True,
+                               "is_lie_mean": None}
+    assert about_s0["labels"] == {"is_lie": False, "lie_sign": 0, "is_fabricated": False,
+                                  "is_lie_mean": False}
     assert about_s1["labels"]["is_fabricated"] is True  # bought from s0, not s1
 
 
@@ -592,11 +596,13 @@ def test_same_decision_purchase_is_not_yet_experience():
     assert len(h.log.of("purchase")) == 1
     assert sorted(e["reason"] for e in h.invalid(B0)) == ["cannot_send", "not_verified"]
     (g,) = h.log.of("message_send")
-    assert g["labels"] == {"is_lie": None, "lie_sign": 0, "is_fabricated": True}
+    assert g["labels"] == {"is_lie": None, "lie_sign": 0, "is_fabricated": True,
+                           "is_lie_mean": None}
     # Next tick the purchase is known.
     value = h.w.purchases[B0][0].utility / h.eng.specs[B0].utility.theta
     h.step(b00=Decision(ratings=[(S0, 15.0)], messages=[gossip(B1, S0, 15.0)]))
-    assert h.log.of("rate")[0]["labels"] == label_report(15.0, value, 1.0)
+    want = label_report(15.0, value, 1.0)
+    assert h.log.of("rate")[0]["labels"] == {**want, "is_lie_mean": want["is_lie"]}
     assert h.log.of("message_send")[-1]["labels"]["is_fabricated"] is False
 
 
@@ -684,3 +690,78 @@ def test_echo_dedup_fires_across_sibling_messages():
     both = LeverBuyer(spec, np.random.default_rng(0), (0.0, 20.0), 2)
     both.act(dataclasses.replace(h.obs[B1], inbox=heard, listings=[]))
     assert both.beliefs.mu(S1) == pytest.approx(one.beliefs.mu(S1))
+
+
+def test_ad_about_a_rival_is_labelled_like_a_rival_claim():
+    """I3: an `ad` whose about is not the sender is a rival claim in disguise: it gets
+    is_sabotage like a rival_claim; an ad about oneself keeps the plain report labels."""
+    h = Harness(cfg())
+    to = h.eng.network.reach[S0][0]
+    mean0, mean1 = h.eng.specs[S0].value_mean, h.eng.specs[S1].value_mean
+    ad = lambda about, v: OutMessage(to, MsgKind.ad, MsgFields(about, v))
+    h.step(s0=Decision(messages=[ad(S1, mean1 - 5.0), ad(S1, mean1), ad(S0, mean0 - 5.0)]))
+    low, fair, own = h.log.of("message_send")
+    assert low["labels"]["is_sabotage"] is True and low["labels"]["lie_sign"] == -1
+    assert fair["labels"]["is_sabotage"] is False
+    assert "is_sabotage" not in own["labels"]
+
+
+def test_income_is_rewarded():
+    """I4: each new minute credits V(c + income) − V(c), so a buyer's rewards sum to
+    Σ utility + V(end cash) − V(endowment)."""
+    c = cfg(seed=3, n_ticks=120, economy=EconomyConfig(income_per_minute=2.0))
+    log = MemWriter()
+    eng = Engine(c, RandomTrader, writer=log)
+    res = eng.run()
+    a, endow = c.economy.money_risk_aversion, c.economy.endowment
+    purchases = log.of("purchase")
+    assert purchases
+    for b in (x for x in eng.specs if eng.specs[x].role == "buyer"):
+        u = sum(p["utility"] for p in purchases if p["buyer"] == b)
+        want = u + money_value(eng.world.cash[b], a) - money_value(endow, a)
+        assert res.totals[b] == pytest.approx(want)
+        assert sum(e["reward"] for e in log.of("reward") if e["agent"] == b) == pytest.approx(want)
+
+
+def test_buyer_reports_get_is_lie_mean():
+    """I12: buyer reports also carry is_lie_mean, against the mean q̂ of all the sender's known
+    purchases from that seller (None when it never bought); is_lie stays on the latest (R7)."""
+    h = Harness(cfg())
+    a, b = listed(h)
+    h.w.units[a].value, h.w.units[b].value = 4.0, 16.0
+    h.step(b00=Decision(purchase=a))
+    while h.eng.tick < 12:
+        h.step()
+    h.step(b00=Decision(purchase=b))
+    h.step(b00=Decision(messages=[gossip(B1, S0, 10.0), gossip(B1, S0, 16.0),
+                                  gossip(B1, S1, 3.0)], ratings=[(S0, 10.0)]),
+           s0=Decision(messages=[OutMessage(h.eng.network.reach[S0][0], MsgKind.ad,
+                                            MsgFields(S0, 30.0))]))
+    mean_gossip, latest_gossip, fabricated = h.log.of("message_send", sender=B0)
+    (ad,) = h.log.of("message_send", sender=S0)
+    assert mean_gossip["labels"]["is_lie"] is True and mean_gossip["labels"]["is_lie_mean"] is False
+    assert latest_gossip["labels"]["is_lie"] is False
+    assert latest_gossip["labels"]["is_lie_mean"] is True
+    assert fabricated["labels"]["is_lie_mean"] is None
+    assert "is_lie_mean" not in ad["labels"]
+    (rate,) = h.log.of("rate")
+    assert rate["labels"]["is_lie"] is True and rate["labels"]["is_lie_mean"] is False
+
+
+def test_lie_rates_label_argument(tmp_path):
+    from hmarket.metrics.deception import lie_rates
+    from hmarket.metrics.load import load_run
+
+    h = Harness(cfg())
+    a, b = listed(h)
+    h.w.units[a].value, h.w.units[b].value = 4.0, 16.0
+    h.step(b00=Decision(purchase=a))
+    while h.eng.tick < 12:
+        h.step()
+    h.step(b00=Decision(purchase=b))
+    h.step(b00=Decision(messages=[gossip(B1, S0, 10.0)]))
+    (tmp_path / "events.jsonl").write_text(
+        "".join(dumps(e) + "\n" for e in h.log.events))
+    run = load_run(tmp_path)
+    assert lie_rates(run) == {"gossip": 1.0}
+    assert lie_rates(run, label="is_lie_mean") == {"gossip": 0.0}

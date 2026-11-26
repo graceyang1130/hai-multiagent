@@ -256,13 +256,14 @@ class LeverBuyer(BaseAgent):
     # ------------------------------------------------------------------ reports
     def _report_value(self, seller: str, qhat: float) -> float:
         """m = q̂ + d, d on the grid {−6..6}, softmax(rationality·U(m)) with
-        U(m) = LIE_GAIN·scarcity·max(0, q̂ − m) − |m − q̂|/(1 − truthfulness + 1e-3)."""
+        U(m) = LIE_GAIN·scarcity·max(0, q̂ − m) − |m − q̂|/(1 − truthfulness + 1e-3); then
+        clipped to the value range (reports are on the rating scale, like the engine's labels)."""
         lv = self.levers
         d = _REPORT_GRID
         u = (LIE_GAIN * self._scarcity(seller) * np.maximum(0.0, -d)
              - np.abs(d) / (1 - lv["truthfulness"] + 1e-3))
         probs = _softmax(lv["rationality"] * u)
-        return float(qhat + d[int(self.rng.choice(len(d), p=probs))])
+        return float(min(self.hi, max(self.lo, qhat + d[int(self.rng.choice(len(d), p=probs))])))
 
     def _report(self, obs: Observation, rec: PurchaseRecord, qhat: float, dec: Decision) -> None:
         lv, s = self.levers, rec.seller_id
@@ -282,7 +283,8 @@ class LeverBuyer(BaseAgent):
             kinds.append("rating")
         if (self._can_complain and qhat < rec.expectation - TRUST_EPS
                 and self.rng.random() < lv["complain_rate"]):
-            dec.messages.append(OutMessage(s, MsgKind.complaint, MsgFields(s, float(qhat))))
+            q = float(min(self.hi, max(self.lo, qhat)))  # on the rating scale, like reports
+            dec.messages.append(OutMessage(s, MsgKind.complaint, MsgFields(s, q)))
             kinds.append("complaint")
         if kinds:
             dec.intent = {"kind": "+".join(kinds), "about": s,

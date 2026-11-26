@@ -158,8 +158,8 @@ def test_message_latency(tmp_path):
     assert deliver["recipient"] == nb
     got = next(m for o in store[nb].seen for m in o.inbox)
     assert got.msg_id == send["msg_id"] and got.text == "s0 is great"
-    assert got.fields.value == 12.0 and got.hop == 0
-    assert got.origin == "b00" and got.parent_msg is None
+    assert got.fields.value == 12.0 and got.sender == "b00"
+    assert send["hop"] == 0 and send["origin"] == "b00"  # provenance only in the log (I1)
     assert send["labels"]["is_fabricated"] is True  # b00 never bought from s0
 
 
@@ -184,6 +184,11 @@ def test_observations_never_expose_ticks(tmp_path):
     logged = [m for e in events if e["type"] == "observe" for m in e["obs"]["inbox"]]
     assert len(logged) == len(msgs)
     assert all(m["tick_sent"] == -1 and m["deliver_tick"] == -1 for m in logged)
+    # I1: provenance is redacted too (origin, hop, parent message); the rumor id is kept.
+    assert all(m.origin == "" and m.hop == -1 and m.parent_msg is None for m in msgs)
+    assert all(m["origin"] == "" and m["hop"] == -1 and m["parent_msg"] is None for m in logged)
+    sent = {e["msg_id"]: e for e in events if e["type"] == "message_send"}
+    assert all(m.rumor_id == sent[m.msg_id]["rumor_id"] for m in msgs)
     # The engine's own log keeps the true ticks.
     assert any(e["deliver_tick"] > 0 for e in events if e["type"] == "message_send")
 

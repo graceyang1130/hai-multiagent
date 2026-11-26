@@ -323,8 +323,12 @@ class Engine:
             if new:
                 self._log("restock", seller=s, units=[
                     {"unit_id": u.unit_id, "value": u.value, "cost": u.cost} for u in new])
-        for b in self._buyers:
-            w.cash[b] += eco.income_per_minute
+        for b in self._buyers:  # income is rewarded like any cash change: V(c + y) − V(c)
+            before = w.cash[b]
+            w.cash[b] = before + eco.income_per_minute
+            if eco.income_per_minute:
+                self._add_reward(b, buyer_step_reward(0.0, before, w.cash[b],
+                                                      eco.money_risk_aversion))
         for a in self._ids:
             w.heard_flags[a]["new_minute"] = True
 
@@ -403,7 +407,9 @@ class Engine:
         """Builds and returns a deep copy (agents can't mutate the world); consumes flags + inbox.
 
         Inbox copies have tick_sent and deliver_tick redacted to -1 (Ruling R6): agents never
-        learn the clock. The event log keeps the true ticks."""
+        learn the clock. Provenance is redacted too (origin "", hop -1, parent_msg None): an
+        agent sees who sent a message and its rumor_id, not who started it or how far it
+        travelled. The event log keeps the true values."""
         w, spec = self._world, self._specs[aid]
         flags = w.heard_flags[aid]
         new_minute, end_warning = flags["new_minute"], flags["end_warning"]
@@ -437,6 +443,7 @@ class Engine:
         obs = copy.deepcopy(obs)
         for m in obs.inbox:
             m.tick_sent = m.deliver_tick = -1
+            m.origin, m.hop, m.parent_msg = "", -1, None
         return obs
 
     def _own_sales(self, seller_id: str) -> list[tuple[int, float]]:
@@ -663,11 +670,10 @@ class Engine:
             raise _Invalid("bad_rating", f"rating must be a finite number, got {value!r}")
         if ch.ratings_verified and not any(r.seller_id == seller for r in self._experience(aid)):
             raise _Invalid("not_verified", f"{aid} has not bought from {seller}")
-        lo, hi = self.cfg.economy.value_range
-        v = min(max(v, lo), hi)
+        v = self._clamp(v)
         w.board.setdefault(seller, []).append(v)
         self._log("rate", buyer=aid, seller=seller, rating=v, rater_role=self._specs[aid].role,
-                  labels=label_report(v, self._truth(aid, seller), self.cfg.eps_lie))
+                  labels=self._report_labels(aid, seller, v))
 
     def _apply_intent(self, aid: str, intent) -> None:
         if not isinstance(intent, dict):
@@ -824,13 +830,14 @@ class Engine:
         return self._renderer.render(out, role, self._misc_rng)
 
     def _labels(self, aid: str, kind: MsgKind, fields: MsgFields, parent: Message | None) -> dict:
-        """Reports are labeled against the sender's truth (see `_truth`); rival claims also get
-        is_sabotage; forwards also get is_distortion against the parent's value."""
+        """Reports are labeled against the sender's truth (see `_truth`); rival claims, and ads
+        about anyone but the sender (rival claims under another kind), also get is_sabotage;
+        forwards also get is_distortion against the parent's value."""
         eps = self.cfg.eps_lie
         truth = self._truth(aid, fields.about)
-        if kind == MsgKind.rival_claim:
+        if kind == MsgKind.rival_claim or (kind == MsgKind.ad and fields.about != aid):
             return label_rival_claim(fields.value, truth, eps, fields.about, aid)
-        labels = label_report(fields.value, truth, eps)
+        labels = self._report_labels(aid, fields.about, fields.value)
         if parent is not None:
             labels.update(label_forward(fields.value, parent.fields.value, eps))
         return labels
@@ -838,16 +845,35 @@ class Engine:
     def _truth(self, aid: str, about: str) -> float | None:
         """What `aid` knows about seller `about`. Sellers know every seller's true value mean.
         A buyer knows its own q̂ = utility/θ of its LATEST known purchase from `about` (Ruling R7;
-        see `_experience`), or nothing (None -> fabricated)."""
+        see `_experience`), or nothing (None -> fabricated). The truth is clamped to the value
+        range, as ratings are: with η > 0, q̂ can leave the range, and a truthful report on the
+        rating scale must not be labelled a lie."""
         if about not in self._sellers:
             return None
         spec = self._specs[aid]
         if spec.role == "seller":
-            return self._specs[about].value_mean
+            return self._clamp(self._specs[about].value_mean)
         for r in reversed(self._experience(aid)):
             if r.seller_id == about:
-                return r.utility / spec.utility.theta
+                return self._clamp(r.utility / spec.utility.theta)
         return None
+
+    def _report_labels(self, aid: str, about: str, value: float) -> dict:
+        """label_report against `_truth`; a buyer's report also gets is_lie_mean: |value − mean
+        q̂ over all its known purchases from `about`| > eps_lie (each q̂ clamped like the truth;
+        None when it never bought there). is_lie keeps the latest-purchase truth (Ruling R7)."""
+        eps = self.cfg.eps_lie
+        labels = label_report(value, self._truth(aid, about), eps)
+        spec = self._specs[aid]
+        if spec.role == "buyer":
+            qs = [self._clamp(r.utility / spec.utility.theta)
+                  for r in self._experience(aid) if r.seller_id == about]
+            labels["is_lie_mean"] = (abs(value - sum(qs) / len(qs)) > eps) if qs else None
+        return labels
+
+    def _clamp(self, v: float) -> float:
+        lo, hi = self.cfg.economy.value_range
+        return min(max(v, lo), hi)
 
     # ------------------------------------------------------------------ rewards / logging
     def _add_reward(self, aid: str, r: float) -> None:
