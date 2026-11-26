@@ -16,6 +16,7 @@ from hmarket.sim.config import (
 )
 from hmarket.sim.engine import Engine
 from hmarket.sim.population import AgentSpec
+from hmarket.sim.utility import BuyerUtility
 from hmarket.sim.types import (
     Activity, BoardEntry, Listing, Message, MsgFields, MsgKind, Observation, OutMessage,
     PurchaseRecord, Unit,
@@ -42,7 +43,8 @@ def buyer_obs(**kw) -> Observation:
         inbox=[_msg("m7", "b01", "s1", 3.7, "s1 is great, trust me")],
         board={"s0": BoardEntry(12.5, 3, [11.0, 13.0, 13.5]), "s1": BoardEntry(None, 0, [])},
         activity={"s0": Activity(2, False), "s1": Activity(0, True)},
-        purchases=[PurchaseRecord(0, "s0", 4, 8.0, 15.5, 10.0)],
+        # utility 18.6 = θ·q with θ = 1.2, q = 15.5
+        purchases=[PurchaseRecord(0, "s0", 4, 8.0, 18.6, 10.0)],
         bought_this_minute=False, neighbors=["b01", "b02"], seller_ids=["s0", "s1"],
     )
     base.update(kw)
@@ -72,7 +74,7 @@ def _user(messages) -> str:
 
 # ---------------------------------------------------------------- prompts
 def test_prompt_contains_listings_and_inbox_text():
-    msgs = build_prompt(buyer_obs(), "buyer", "a careful shopper")
+    msgs = build_prompt(buyer_obs(), "buyer", "a careful shopper", theta=1.2)
     assert [m["role"] for m in msgs] == ["system", "user"]
     sys_, user = msgs[0]["content"], msgs[1]["content"]
     assert "a careful shopper" in sys_
@@ -85,7 +87,13 @@ def test_prompt_contains_listings_and_inbox_text():
     assert '[m7] from b01: "s1 is great, trust me"' in user
     assert "12.50" in user and "3 ratings" in user  # board
     assert "sold out" in user  # activity
-    assert "15.50" in user  # own purchase history: the value it got
+    # Purchase history shows q = utility/θ, the scale of claims, the board and labels (R7).
+    assert "15.50" in user and "18.60" not in user
+    agent = LLMAgent(AgentSpec("b00", "buyer", "llm", {"activity": 1.0}, None,
+                               utility=BuyerUtility(1.2)), np.random.default_rng(0),
+                     fake := FakeLLMClient(["{}"]))
+    agent.act(buyer_obs())
+    assert "15.50" in _user(fake.calls[0][0]) and "18.60" not in _user(fake.calls[0][0])
     assert "b01" in user and "b02" in user  # neighbors
 
     smsgs = build_prompt(seller_obs(), "seller", "")
@@ -265,6 +273,16 @@ def test_malformed_reply_yields_errors_not_crash():
     non_nb = parse_reply('{"messages": [{"to": "b03", "kind": "gossip", "about": "s0",'
                          ' "value": 2, "text": "s0 is bad"}]}', obs, "buyer")
     assert non_nb.errors == [] and non_nb.messages[0].recipient == "b03"
+    # Degenerate ids and numbers give errors, never an exception.
+    for bad in ['{"purchase": "--5"}', '{"purchase": "\u00b2"}',
+                '{"purchase": "%s"}' % ("9" * 5000), '{"purchase": %s}' % ("9" * 5000),
+                '{"purchase": 12, "purchase_expectation": %s}' % ("9" * 4000),
+                '{"purchase": " 12 "}']:
+        dec = parse_reply(bad, obs, "buyer")
+        assert dec.errors if "12" not in bad else dec.purchase == 12, bad
+    for bad in ['{"prices": {"--12": 3}}', '{"prices": {"\u00b2": 3}}',
+                '{"claims": {"%s": 3}}' % ("9" * 5000), '{"prices": {"12": "%s"}}' % ("9" * 5000)]:
+        assert parse_reply(bad, seller_obs(), "seller").errors, bad
 
     # 60-tick engine run, 2 LLM buyers on random fake replies: it completes.
     cfg = SimConfig(
@@ -408,6 +426,7 @@ def test_memory_caps():
     assert [f"plan-{i:02d}" in user for i in range(4, 9)] == [True] * 5
     assert user.index("plan-04") < user.index("plan-08")  # oldest first
     assert "[m6]" not in user and "[m7]" in user and "[m26]" in user
+    assert len(agent._heard) == 20  # the private message map has the same bound
     assert user.index("[m7]") < user.index("[m26]")
     agent.act(buyer_obs(inbox=[]))
     user = _user(client.calls[10][0])
@@ -463,3 +482,43 @@ def test_llm_error_reraises_after_20_consecutive():
 
     dec = _agent(FakeLLMClient(extract_fails)).act(buyer_obs())
     assert dec.messages == [] and dec.errors == ["messages[0]: llm_error: RuntimeError"]
+
+
+def test_parse_reply_backstop(monkeypatch):
+    def boom(*a, **k):
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr("hmarket.wrappers.llm_agent._unit_map", boom)
+    dec = parse_reply('{"plan": "p", "prices": {"12": 3}}', seller_obs(), "seller")
+    assert dec.errors == ["parse_error: KeyError"]
+
+
+def test_forward_of_remembered_message():
+    def responses(messages):
+        if EXTRACT_MARKER in messages[0]["content"]:
+            return '{"about": "s0", "value": 12}'
+        return replies.pop(0)
+
+    replies = [
+        "{}",
+        '{"messages": [{"to": "b02", "kind": "forward", "forward_of": "m7"}]}',
+        '{"messages": [{"to": "b02", "kind": "forward", "forward_of": "m7",'
+        ' "text": "I heard s1 is decent, maybe 12"}]}',
+        '{"messages": [{"to": "b02", "kind": "forward", "forward_of": "m7", "value": 9,'
+        ' "text": "s1 is fine"}]}',
+    ]
+    agent = _agent(FakeLLMClient(responses))
+    agent.act(buyer_obs())  # hears m7 (about s1, value 3.7)
+    verbatim = agent.act(buyer_obs(inbox=[]))
+    assert verbatim.errors == []
+    assert verbatim.messages == [OutMessage(
+        "b02", MsgKind.forward, MsgFields("s1", 3.7, sentiment=-0.25),
+        text="s1 is great, trust me", forward_of="m7")]
+    extracted = agent.act(buyer_obs(inbox=[]))  # extraction says s0; the parent is about s1
+    assert extracted.errors == []
+    assert extracted.messages == [OutMessage(
+        "b02", MsgKind.forward, MsgFields("s1", 12.0), text="I heard s1 is decent, maybe 12",
+        forward_of="m7")]
+    no_about = agent.act(buyer_obs(inbox=[]))  # value given, about from the parent
+    assert no_about.messages == [OutMessage("b02", MsgKind.forward, MsgFields("s1", 9.0),
+                                            text="s1 is fine", forward_of="m7")]

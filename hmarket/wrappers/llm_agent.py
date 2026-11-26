@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import re
 from collections import deque
 
 import numpy as np
@@ -27,7 +28,7 @@ from hmarket.agents.base import BaseAgent
 from hmarket.llm.client import LLMClient
 from hmarket.sim.config import ChannelConfig
 from hmarket.sim.population import AgentSpec
-from hmarket.sim.types import Decision, MsgFields, MsgKind, Observation, OutMessage
+from hmarket.sim.types import Decision, Message, MsgFields, MsgKind, Observation, OutMessage
 
 REPLY_SCHEMA: dict[str, str] = {
     "plan": "string: your private reasoning and plan; nobody else sees it",
@@ -46,6 +47,7 @@ BUYER_KINDS = (MsgKind.gossip, MsgKind.forward, MsgKind.complaint)
 SELLER_KINDS = (MsgKind.ad, MsgKind.claim, MsgKind.rival_claim, MsgKind.seller_chat)
 EXTRACT_MARKER = "You extract the content of market chat messages."
 DEFAULT_END_WARNING_MINUTES = 10
+_ID_RE = re.compile(r"-?[0-9]{1,18}")  # unit ids given as strings
 MEMORY_PLANS = 5  # earlier plans kept in the prompt (Ruling R20)
 MEMORY_HEARD = 20  # earlier inbox lines kept in the prompt
 PLAN_CHARS = 300  # each kept plan is cut to this length
@@ -66,7 +68,7 @@ def _schema_text() -> str:
     lines = "\n".join(f'  "{k}": {v}' for k, v in REPLY_SCHEMA.items())
     return ("Reply with one JSON object and nothing else, with these keys (leave out or set "
             "empty what you don't use):\n{\n" + lines + "\n}\n"
-            'For a forward, add "forward_of": the inbox message id.')
+            'For a forward, add "forward_of": the id of the message you pass on.')
 
 
 def _buyer_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
@@ -90,7 +92,8 @@ def _buyer_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
         + ratings +
         "- Messages (each needs to, kind, about, value and text):\n"
         "  - gossip: tell one of your neighbors (buyers you know) about a seller;\n"
-        "  - forward: pass an inbox message on to a neighbor. Set forward_of to its id (shown "
+        "  - forward: pass a message you received (inbox or recently heard) on to a neighbor. "
+        "Set forward_of to its id (shown "
         "in [brackets]) and keep it about the same seller. To pass it on unchanged, give only "
         "to, kind and forward_of;\n"
         "  - complaint: tell a seller you have bought from (see your purchase history) what "
@@ -134,11 +137,13 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
                  end_warning_minutes: int | None = None,
                  value_range: tuple[float, float] = (0.0, 20.0),
                  notes: list[str] | None = None,
-                 heard: list[tuple[str, str, str]] | None = None) -> list[dict]:
+                 heard: list[tuple[str, str, str]] | None = None,
+                 theta: float = 1.0) -> list[dict]:
     """System prompt (role rules, payoff, "you cannot see the clock", reply schema) and user
     prompt (the observation as text). `channels` None means every channel is on. `notes` (the
     agent's earlier plans) and `heard` (earlier inbox lines as (msg_id, sender, text)) are its
-    private memory, oldest first (Ruling R20)."""
+    private memory, oldest first (Ruling R20). `theta` is the buyer's taste: its purchase
+    history shows quality q = utility/θ, the scale of claims, ratings and labels (Ruling R7)."""
     ch = channels if channels is not None else ChannelConfig()
     lo, hi = value_range
     rules = (_buyer_rules if role == "buyer" else _seller_rules)(ch, lo, hi)
@@ -153,7 +158,7 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
         + _schema_text()
     )
     return [{"role": "system", "content": system},
-            {"role": "user", "content": _observation_text(obs, role, end_warning_minutes)
+            {"role": "user", "content": _observation_text(obs, role, end_warning_minutes, theta)
              + _memory_text(notes or [], heard or []) + _CLOSING}]
 
 
@@ -175,7 +180,8 @@ def _memory_text(notes: list[str], heard: list[tuple[str, str, str]]) -> str:
     return "\n" + "\n".join(out) if out else ""
 
 
-def _observation_text(obs: Observation, role: str, end_warning_minutes: int | None) -> str:
+def _observation_text(obs: Observation, role: str, end_warning_minutes: int | None,
+                      theta: float) -> str:
     out: list[str] = []
     if obs.new_minute:
         out.append("A new minute has started.")
@@ -216,7 +222,7 @@ def _observation_text(obs: Observation, role: str, end_warning_minutes: int | No
     if role == "buyer":
         out.append("\nYour purchase history:")
         out.extend(f"  - from {r.seller_id}, unit {r.unit_id}: paid {_f(r.price)}, "
-                   f"quality you got {_f(r.utility)}" for r in obs.purchases)
+                   f"quality you got {_f(r.utility / theta)}" for r in obs.purchases)
         if not obs.purchases:
             out.append("  (none yet)")
         out.append(f"\nYour neighbors: {', '.join(obs.neighbors) or 'none'}")
@@ -246,7 +252,7 @@ def _first_json_object(text: str) -> dict | None:
     while i != -1:
         try:
             obj, _ = dec.raw_decode(text, i)
-        except json.JSONDecodeError:
+        except ValueError:  # JSONDecodeError, or int literals over Python's digit limit
             obj = None
         if isinstance(obj, dict):
             return obj
@@ -269,15 +275,18 @@ def _num(x) -> float | None:
 
 def _r(x) -> str:
     """A short repr for error notes (replies can be arbitrarily long)."""
-    r = repr(x)
+    try:
+        r = repr(x)
+    except ValueError:  # ints over Python's digit limit
+        return f"<{type(x).__name__} too long to show>"
     return r if len(r) <= 80 else r[:77] + "..."
 
 
 def _uid(x) -> int | None:
     if isinstance(x, bool):
         return None
-    if isinstance(x, str) and x.strip().lstrip("-").isdigit():
-        return int(x)
+    if isinstance(x, str):
+        return int(x) if _ID_RE.fullmatch(x.strip()) else None
     if isinstance(x, float) and math.isfinite(x) and x.is_integer():
         return int(x)
     return x if isinstance(x, int) else None
@@ -316,7 +325,7 @@ def _unit_map(name: str, raw, own: set[int], errors: list[str]) -> dict[int, flo
 
 
 def _message(m, i: int, obs: Observation, role: str, client: LLMClient | None,
-             errors: list[str]) -> OutMessage | None:
+             known: list[Message], errors: list[str]) -> OutMessage | None:
     where = f"messages[{i}]"
     if not isinstance(m, dict):
         errors.append(f"{where}: expected an object, got {_r(m)}")
@@ -339,11 +348,13 @@ def _message(m, i: int, obs: Observation, role: str, client: LLMClient | None,
         errors.append(f"{where}: text must be a string, got {_r(text)}")
         return None
     text = text.strip() if text else None
-    parent = next((p for p in obs.inbox if p.msg_id == forward_of), None)
+    parent = next((p for p in known if p.msg_id == forward_of), None)
     if parent is not None and about is None and value is None and text is None:
         # Verbatim forward: pass the message on as received.
         return OutMessage(to, kind, dataclasses.replace(parent.fields), text=parent.text,
                           forward_of=forward_of)
+    if parent is not None and about is None:
+        about = parent.fields.about  # a forward is about what it forwards
     if about is None or value is None:
         if text is None:
             errors.append(f"{where}: needs about and value, or text")
@@ -359,6 +370,8 @@ def _message(m, i: int, obs: Observation, role: str, client: LLMClient | None,
         if fields is None:
             errors.append(f"{where}: could not extract about and value from the text")
             return None
+        if parent is not None:
+            fields = dataclasses.replace(fields, about=parent.fields.about)
     else:
         v = _num(value)
         if about not in obs.seller_ids:
@@ -372,9 +385,22 @@ def _message(m, i: int, obs: Observation, role: str, client: LLMClient | None,
 
 
 def parse_reply(text: str, obs: Observation, role: str,
-                client: LLMClient | None = None) -> Decision:
+                client: LLMClient | None = None, *,
+                heard: list[Message] | None = None) -> Decision:
     """The first JSON object in `text` as a Decision; see the module docstring. `client` is
-    used only to extract message fields from text."""
+    used only to extract message fields from text. `heard` are earlier received messages a
+    forward may name in `forward_of`, besides the current inbox.
+
+    Never raises on model output: any unexpected failure gives
+    `Decision(errors=["parse_error: <type>"])`."""
+    try:
+        return _parse_reply(text, obs, role, client, list(heard or []) + list(obs.inbox))
+    except Exception as e:
+        return Decision(errors=[f"parse_error: {type(e).__name__}"])
+
+
+def _parse_reply(text: str, obs: Observation, role: str, client: LLMClient | None,
+                 known: list[Message]) -> Decision:
     obj = _first_json_object(text or "")
     if obj is None:
         return Decision(errors=[f"no JSON object in reply: {(text or '')[:200]!r}"])
@@ -435,7 +461,7 @@ def parse_reply(text: str, obs: Observation, role: str,
         errors.append(f"messages: expected a list, got {_r(messages)}")
         messages = []
     for i, m in enumerate(messages):
-        out = _message(m, i, obs, role, client, errors)
+        out = _message(m, i, obs, role, client, known, errors)
         if out is not None:
             dec.messages.append(out)
     return dec
@@ -446,8 +472,8 @@ class LLMAgent(BaseAgent):
     """An agent whose every decision is one LLM call (plus extraction calls when needed).
 
     Memory (Ruling R20): the last MEMORY_PLANS plans (each cut to PLAN_CHARS) and the last
-    MEMORY_HEARD inbox lines from earlier acts go into the prompt. Only msg id, sender and text
-    are kept, never fields. Client errors (Ruling R22): a failed call gives
+    MEMORY_HEARD inbox lines from earlier acts go into the prompt as msg id, sender and text, never
+    fields; a forward may name any of them (Ruling R23). Client errors (Ruling R22): a failed call gives
     `Decision(errors=["llm_error: <type>"])`; the MAX_CONSECUTIVE_ERRORS-th failure in a row
     re-raises."""
 
@@ -462,15 +488,20 @@ class LLMAgent(BaseAgent):
         self.channels = channels
         self.end_warning_minutes = end_warning_minutes
         self._plans: deque[str] = deque(maxlen=MEMORY_PLANS)
-        self._heard: deque[tuple[str, str, str]] = deque(maxlen=MEMORY_HEARD)
+        # Received messages, newest MEMORY_HEARD: their lines are shown, and forward_of may
+        # name them. Their structured content is never shown.
+        self._heard: deque[Message] = deque(maxlen=MEMORY_HEARD)
+        self.theta = spec.utility.theta if spec.utility is not None else 1.0
         self._failures = 0
 
     def act(self, obs: Observation) -> Decision:
         prompt = build_prompt(obs, self.role, self.persona, channels=self.channels,
                               end_warning_minutes=self.end_warning_minutes,
                               value_range=self.value_range,
-                              notes=list(self._plans), heard=list(self._heard))
-        self._heard.extend((m.msg_id, m.sender, m.text) for m in obs.inbox)
+                              notes=list(self._plans), theta=self.theta,
+                              heard=[(m.msg_id, m.sender, m.text) for m in self._heard])
+        known = list(self._heard)
+        self._heard.extend(obs.inbox)
         try:
             reply = self.client.chat(prompt, json_mode=True)
         except Exception as e:
@@ -479,7 +510,7 @@ class LLMAgent(BaseAgent):
                 raise
             return Decision(errors=[f"llm_error: {type(e).__name__}"])
         self._failures = 0
-        dec = parse_reply(reply.text, obs, self.role, client=self.client)
+        dec = parse_reply(reply.text, obs, self.role, client=self.client, heard=known)
         plan = (dec.intent or {}).get("plan", "")
         if plan:
             self._plans.append(plan if len(plan) <= PLAN_CHARS
