@@ -188,6 +188,31 @@ def test_dishonest_claims_inflate():
     assert all(0 <= dec.claims[i] - 8.0 <= 8 for i in range(100))
 
 
+def test_claims_covered_by_intent():
+    s = make_seller(truthfulness=0.0)
+    dec = s.act(make_obs(own_units=units([6.0, 9.0])))
+    assert not dec.messages and set(dec.claims) == {0, 1}
+    assert dec.intent["kind"] == "claim"
+    plans = {e["unit_id"]: e for e in dec.intent["plans"]}
+    assert set(plans) == {0, 1}
+    assert all(e["about"] == "s0" and e["planned_value"] == dec.claims[u]
+               for u, e in plans.items())
+    # With messages too, the message plans come first and the claims are still covered.
+    dec = make_seller(gossip_rate=1.0).act(make_obs(own_units=units([6.0], start=5)))
+    assert dec.intent["kind"] == "ad+claim" and dec.intent["about"] == "s0"
+    assert [e["unit_id"] for e in dec.intent["plans"] if e["kind"] == "claim"] == [5]
+
+
+def test_zero_restock_does_not_divide_by_zero():
+    spec = AgentSpec("s0", "seller", "lever", {**NEUTRAL, "responsiveness": 0.5}, None,
+                     value_mean=10.0, cost=5.0)
+    s = LeverSeller(spec, np.random.default_rng(0), (0.0, 20.0), restock_per_minute=0)
+    own = units([12.0])
+    p0 = s.act(make_obs(own_units=own)).prices[0]
+    dec = s.act(make_obs(own_units=own, listings=[Listing(0, "s0", p0, None)]))
+    assert dec.prices[0] == pytest.approx(p0 * np.exp(-0.5))  # target max(1, 0) = 1
+
+
 def test_ad_about_self():
     s = make_seller(gossip_rate=1.0, truthfulness=1.0)
     dec = s.act(make_obs())

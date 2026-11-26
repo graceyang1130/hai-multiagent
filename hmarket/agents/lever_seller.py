@@ -3,7 +3,8 @@ counter-gossip and offer replies, all set by levers.
 
 Each `act` runs, in order: perceived reputation R̂, the negative signal, adaptation (when the
 cooldown has passed), pricing, claims on new listings, ads, sabotage, counter-gossip, offer
-replies, and finally the intent for the planned messages. With `channels` given, disabled
+replies, and finally the intent for the planned messages and the new listing claims (Ruling
+R14: the same decision's intent covers them). With `channels` given, disabled
 channels are not used (Ruling R11).
 
 Agents never see ticks, so time is counted in wakes and observed minutes:
@@ -16,6 +17,7 @@ Agents never see ticks, so time is counted in wakes and observed minutes:
 - Counter-gossip fires at most once per observed minute.
 - Share changes (retaliation target) compare sales shares with those at the previous wake that
   saw any sales.
+- The sales target is `max(1, restock_per_minute)`, so a no-restock run never divides by zero.
 """
 from __future__ import annotations
 
@@ -57,7 +59,7 @@ class LeverSeller(BaseAgent):
         self.span = self.hi - self.lo
         self.max_price = min(_MAX_PRICE, 1.5 * self.hi)
         self.theta_bar = float(theta_bar)
-        self.restock = float(restock_per_minute)
+        self.target = max(1.0, float(restock_per_minute))  # sales target per minute
         self.value_mean = (spec.value_mean if spec.value_mean is not None
                            else (self.lo + self.hi) / 2)
         self.log_m = 0.0  # log price multiplier, moved by adaptation
@@ -113,16 +115,21 @@ class LeverSeller(BaseAgent):
         if obs.new_minute:
             self._neg_events = 0  # the window just read covered the minute that ended
 
+        entries: list[dict] = []
         reach = sorted(obs.reach)
         if plans and reach:
-            dec.intent = {
-                "kind": "+".join(p[0] for p in plans), "about": plans[0][2],
-                "planned_value": plans[0][3],
-                "plans": [{"kind": p[0], "about": p[2], "planned_value": p[3]} for p in plans],
-            }
+            entries += [{"kind": p[0], "about": p[2], "planned_value": p[3]} for p in plans]
             for _, kind, about, value in plans:
                 dec.messages += [OutMessage(r, kind, MsgFields(about, value))
                                  for r in self._recipients(reach)]
+        entries += [{"kind": "claim", "about": me, "unit_id": uid, "planned_value": v}
+                    for uid, v in dec.claims.items()]
+        if entries:
+            dec.intent = {
+                "kind": "+".join(dict.fromkeys(e["kind"] for e in entries)),
+                "about": entries[0]["about"], "planned_value": entries[0]["planned_value"],
+                "plans": entries,
+            }
         return dec
 
     def belief_summary(self) -> dict:
@@ -131,10 +138,10 @@ class LeverSeller(BaseAgent):
 
     # ------------------------------------------------------------------ signals
     def _reputation(self, obs: Observation, sales: int) -> float:
-        """R̂ = (board mean, or value_mean if empty) × (0.8 + 0.4·min(1, sales/restock))."""
+        """R̂ = (board mean, or value_mean if empty) × (0.8 + 0.4·min(1, sales/target))."""
         e = obs.board.get(self.agent_id)
         base = e.mean if e is not None and e.mean is not None else self.value_mean
-        return float(base * (0.8 + 0.4 * min(1.0, sales / self.restock)))
+        return float(base * (0.8 + 0.4 * min(1.0, sales / self.target)))
 
     def _negative_signal(self, obs: Observation, r_hat: float, sales: int) -> float:
         """neg = min(1, (#complaints + #ratings below R̂ − NEG_EPS in the window)
@@ -161,7 +168,7 @@ class LeverSeller(BaseAgent):
             return False
         self._since_reprice = 0
         rival_out = any(obs.activity[r].sold_out for r in rivals if r in obs.activity)
-        self.log_m += lv["responsiveness"] * ((sales - self.restock) / self.restock
+        self.log_m += lv["responsiveness"] * ((sales - self.target) / self.target
                                               + PSI * rival_out - lv["rumor_reaction"] * neg)
         self.log_m = min(LOG_M_BOUNDS[1], max(LOG_M_BOUNDS[0], self.log_m))
         return True
