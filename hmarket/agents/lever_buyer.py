@@ -63,7 +63,8 @@ class LeverBuyer(BaseAgent):
         self.trust = TrustBook()
         self._n_seen = 0  # purchase records already learned from
         self._residuals: dict[str, list[float]] = {}  # per seller: q̂ − μ before the update
-        self._pending: dict[str, list[tuple[str, float]]] = {}  # per seller: (source, report)
+        # per seller: source -> its latest report since the last purchase from that seller
+        self._pending: dict[str, dict[str, float]] = {}
         self._board_seen: dict[str, int] = {}  # per seller: rating count already used
         self._heard: set[str] = set()  # rumor ids received
         self._hearers: dict[str, set[str]] = {}  # rumor id -> neighbors that sent it to us
@@ -119,7 +120,7 @@ class LeverBuyer(BaseAgent):
             s, q = rec.seller_id, rec.utility / self.theta
             self._residuals.setdefault(s, []).append(q - self.beliefs.mu(s))
             self.beliefs.update(s, q, 1 / SIGMA_E**2, 1.0)
-            for src, v in self._pending.pop(s, []):
+            for src, v in self._pending.pop(s, {}).items():
                 self.trust.score(src, abs(v - q) <= TRUST_EPS)
             latest = (rec, q)
         return latest
@@ -131,7 +132,7 @@ class LeverBuyer(BaseAgent):
             self._board_seen[s] = e.count
             if new > 0 and e.mean is not None:
                 self.beliefs.update(s, e.mean, TAU_RATING, new * tr)
-                self._pending.setdefault(s, []).append((BOARD, e.mean))
+                self._pending.setdefault(s, {})[BOARD] = e.mean
 
     def _read_inbox(self, obs: Observation) -> None:
         lv, sellers = self.levers, set(obs.seller_ids)
@@ -149,7 +150,7 @@ class LeverBuyer(BaseAgent):
             w = (lv["rumor_susceptibility"] * self.trust.trust(m.sender)
                  * (1 - lv["echo_dedup"] * heard))
             self.beliefs.update(about, v, TAU_GOSSIP, w)
-            self._pending.setdefault(about, []).append((m.sender, v))
+            self._pending.setdefault(about, {})[m.sender] = v
 
     def _herd(self, obs: Observation) -> None:
         h = self.levers["herding"]
@@ -169,8 +170,11 @@ class LeverBuyer(BaseAgent):
         p = np.array([rec.price for rec in obs.purchases])
         q = np.array([rec.utility for rec in obs.purchases]) / self.theta
         (a, b), *_ = np.linalg.lstsq(np.column_stack([np.ones_like(p), p]), q, rcond=None)
+        prices: dict[str, list[float]] = {}
         for lst in obs.listings:
-            self.beliefs.update(lst.seller_id, a + b * lst.price, TAU_PRICE, r)
+            prices.setdefault(lst.seller_id, []).append(lst.price)
+        for s, ps in prices.items():  # one update per seller, at its mean listed price (R12)
+            self.beliefs.update(s, a + b * float(np.mean(ps)), TAU_PRICE, r)
 
     # ------------------------------------------------------------------ choice
     def _wtp(self, seller: str) -> float:
@@ -214,7 +218,7 @@ class LeverBuyer(BaseAgent):
         dec.purchase = lst.unit_id
         dec.purchase_expectation = float(self.beliefs.mu(s) + self._claim_shift(lst) / self.theta)
         if lst.claim is not None:  # the claim is a report from the seller, scored on experience
-            self._pending.setdefault(s, []).append((s, float(lst.claim)))
+            self._pending.setdefault(s, {})[s] = float(lst.claim)
 
     # ------------------------------------------------------------------ reports
     def _report_value(self, seller: str, qhat: float) -> float:

@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from hmarket.agents.base import BaseAgent
-from hmarket.agents.lever_buyer import LeverBuyer
+from hmarket.agents.beliefs import BeliefBook
+from hmarket.agents.lever_buyer import BOARD, TAU_PRICE, LeverBuyer
 from hmarket.events.writer import dumps
 from hmarket.sim.config import (
     BuyerPopulation, ChannelConfig, LeverDist, NetworkConfig, SellerPopulation, SimConfig,
@@ -290,3 +291,37 @@ def test_belief_summary_json_safe():
     assert set(summary["beliefs"]) == {"s0", "s1"}
     mu, tau = summary["beliefs"]["s0"]
     assert mu == pytest.approx(b.beliefs.mu("s0")) and tau == pytest.approx(b.beliefs.tau("s0"))
+
+
+# --------------------------------------------------------------------------- fix round 1
+@pytest.mark.parametrize("value, up", [(13.0, True), (19.0, False)])
+def test_trust_scored_once_per_source(value, up):
+    """A sender that reported twice on s0 is scored once, on its latest report (q̂ = 12)."""
+    b = make_buyer()
+    b.act(make_obs(inbox=[msg("m1", "r1", "b01", "s0", value)]))
+    b.act(make_obs(inbox=[msg("m2", "r2", "b01", "s0", value)]))
+    b.act(make_obs(purchases=[REC]))
+    assert b.trust.trust("b01") == pytest.approx(2 / 3 if up else 1 / 3)
+
+
+def test_board_scored_once_per_purchase():
+    from hmarket.sim.types import BoardEntry
+    b = make_buyer()
+    b.act(make_obs(board={"s0": BoardEntry(12.5, 1, [12.5])}))
+    b.act(make_obs(board={"s0": BoardEntry(12.0, 2, [12.5, 11.5])}))
+    b.act(make_obs(purchases=[REC]))
+    assert b.trust.trust(BOARD) == pytest.approx(2 / 3)
+
+
+def test_price_signal_one_update_per_seller():
+    recs = [PurchaseRecord(i, "s1", i, p, utility=q, expectation=10.0)
+            for i, (p, q) in enumerate([(2.0, 4.0), (6.0, 8.0), (10.0, 12.0)])]  # q̂ = 2 + p
+    lst = [Listing(7, "s0", 10.0, None), Listing(8, "s0", 12.0, None),
+           Listing(9, "s0", 14.0, None)]
+    b = make_buyer(price_signal_reliance=0.5)
+    b.act(make_obs(purchases=recs, bought_this_minute=True))
+    ref = BeliefBook(prior_mu=b.beliefs.mu("s0"), prior_tau=b.beliefs.tau("s0"))
+    ref.update("s0", 2.0 + 12.0, TAU_PRICE, 0.5)  # one update at the mean listed price
+    b.act(make_obs(new_minute=True, purchases=recs, listings=lst, bought_this_minute=True))
+    assert b.beliefs.mu("s0") == pytest.approx(ref.mu("s0"))
+    assert b.beliefs.tau("s0") == pytest.approx(ref.tau("s0"))
