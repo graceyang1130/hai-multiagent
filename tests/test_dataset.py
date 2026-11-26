@@ -4,6 +4,7 @@ import pytest
 
 from hmarket.data.dataset import load_transitions, split, to_arrays
 from hmarket.events.writer import read_events
+from hmarket.llm.client import FakeLLMClient
 from hmarket.run import run_simulation
 from hmarket.sim.config import BuyerPopulation, NetworkConfig, SellerPopulation, SimConfig
 from hmarket.wrappers.rl_env import obs_dim
@@ -50,11 +51,26 @@ def test_reward_attribution_sums_to_total(runs):
 
 def test_action_prob_present_for_lever_agents(runs):
     df = load_transitions(runs, {"buyer"})
-    bought = df[df["decision"].map(lambda d: "purchase" in d)]
-    assert len(bought) > 0
-    assert bought["action_prob"].notna().all()
-    assert ((bought["action_prob"] > 0) & (bought["action_prob"] <= 1)).all()
-    assert df[~df["decision"].map(lambda d: "purchase" in d)]["action_prob"].isna().all()
+    # A lever buyer that already bought this minute makes no choice, so logs no probability.
+    df = df[~df["obs"].map(lambda o: o["bought_this_minute"])]
+    assert df["action_prob"].notna().all()
+    assert ((df["action_prob"] > 0) & (df["action_prob"] <= 1)).all()
+    waited = df[~df["decision"].map(lambda d: "purchase" in d)]
+    assert len(waited) > 0 and np.isfinite(waited["action_prob"].astype(float)).all()
+    assert load_transitions(runs, {"seller"})["action_prob"].isna().all()  # sellers log none
+
+
+def test_action_prob_none_for_llm_agent(tmp_path):
+    cfg = SimConfig(buyers=BuyerPopulation(n=6, llm_ids=["b00"]),
+                    sellers=SellerPopulation(n=2, presets=[None, None],
+                                             value_dists=SellerPopulation().value_dists[:2]),
+                    network=NetworkConfig(type="ring"), n_ticks=36)
+    d = run_simulation(cfg, tmp_path, llm_client=FakeLLMClient(['{"plan": "wait"}']))
+    df = load_transitions([d], {"buyer"})
+    llm = df[df["agent_id"] == "b00"]
+    assert len(llm) > 0 and llm["action_prob"].isna().all()
+    rest = df[(df["agent_id"] != "b00") & ~df["obs"].map(lambda o: o["bought_this_minute"])]
+    assert len(rest) > 0 and rest["action_prob"].notna().all()
 
 
 def test_to_arrays_shapes(runs):

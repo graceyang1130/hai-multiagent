@@ -273,6 +273,9 @@ class Engine:
         if self._writer is not None:
             for aid in awake:
                 extra = {"belief": beliefs[aid]} if aid in beliefs else {}
+                d = decisions[aid]
+                extra["action_probs"] = (self._action_probs(aid, d.action_probs, report=False)
+                                         if isinstance(d, Decision) else {})
                 self._log("observe", agent=aid, obs=snaps[aid], **extra)
 
         self._sold_tick = set()
@@ -484,17 +487,19 @@ class Engine:
             "bad_decision", f"{name} must be a {kind.__name__}, got {type(x).__name__}"))
         return []
 
-    def _action_probs(self, aid: str, probs) -> dict[str, float | None]:
-        """A clean {str: finite float | None} copy; each bad entry is dropped and rejected."""
+    def _action_probs(self, aid: str, probs, report: bool = True) -> dict[str, float | None]:
+        """A clean {str: finite float | None} copy; each bad entry is dropped and (when `report`)
+        rejected. The observe event logs the copy with report=False; `_apply` reports."""
+        reject = self._reject if report else (lambda *a, **k: None)
         if not isinstance(probs, dict):
-            self._reject(aid, "action_probs", _Invalid(
+            reject(aid, "action_probs", _Invalid(
                 "bad_action_probs", f"action_probs must be a dict, got {type(probs).__name__}"))
             return {}
         out = {}
         for k, v in probs.items():
             p = None if v is None else _real(v)
             if not isinstance(k, str) or (v is not None and p is None):
-                self._reject(aid, f"action_probs[{k!r}]", _Invalid(
+                reject(aid, f"action_probs[{k!r}]", _Invalid(
                     "bad_action_probs", f"want str -> finite number or None, got {k!r}: {v!r}"))
                 continue
             out[k] = p

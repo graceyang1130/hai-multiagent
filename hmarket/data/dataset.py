@@ -27,10 +27,10 @@ def _is_decision(ev: dict) -> bool:
     return True
 
 
-def _action_prob(decision: dict) -> float | None:
-    """Product of the probabilities logged on the decision's purchase events; None when none
-    were logged or any is None (LLM agents)."""
-    vals = [v for ev in decision.get("purchase", []) for v in ev["action_probs"].values()]
+def _action_prob(probs: dict) -> float | None:
+    """Product of the observe event's action_probs (waiting included); None when empty or any
+    is None (LLM agents)."""
+    vals = list(probs.values())
     if not vals or any(v is None for v in vals):
         return None
     return math.prod(vals)
@@ -76,7 +76,7 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> list[dict]:
             rows.append({
                 "run_id": run_dir.name, "tick": t, "agent_id": aid, "role": spec["role"],
                 "kind": spec["kind"], "obs": ob["obs"], "decision": dec,
-                "action_prob": _action_prob(dec),
+                "action_prob": _action_prob(ob.get("action_probs", {})),
                 "reward": sum(r for rt, r in rw if t <= rt < end),
                 "levers": spec["levers"], "heldout": heldout,
                 "endowment": econ.get("endowment", 100.0), "stock": econ.get("stock", 3),
