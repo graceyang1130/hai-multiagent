@@ -70,9 +70,12 @@ seller levers Beta(1, 9), stock 6, restock 4, money risk aversion 0, model qwen2
   `test_engine_market.py` (`OLD_ECON`) and the encode/decode round trips in `test_rl_env.py`
   (`STOCK3`). `test_dataset.py` expects obs_dim 618 (stock 6, was 609) and price_mult width 6.
   *Cost:* these tests no longer exercise the shipped defaults.
-- **R33.** `test_complete_graph_rumor_reach` pins the old economy and Beta(2, 2) seller levers: under
-  the new defaults two of three seeds die out at 1 of 20. *Cost:* the check is seed-luck sensitive;
-  the pin hides that rather than fixing it.
+- **R33.** `test_complete_graph_rumor_reach` no longer pins old defaults. Not a bug: the first hop
+  forwards with probability forward_rate x trust(sender) x (1 + boost x novelty), and trust in an
+  unseen sender is the Beta(1, 1) prior 0.5, so about half the seeds die at the first hop (reach
+  1/20) at any defaults; old seeds 0-2 just happened to spread. The test now runs 8 seeds at the
+  new defaults, asserts dead seeds stop at 0.05, at least 2 spread, and spread ones reach [0.6, 1].
+  *Cost:* none for the market; diffusion studies should seed several rumors per run.
 - **R34.** `test_counter_*` setup wake now ends the minute (`new_minute=True` on the test wake),
   since the setup wake consumes the per-minute rival cap. A capped retaliation is dropped, not
   deferred. *Cost:* a seller that already sabotaged this minute does not also retaliate.

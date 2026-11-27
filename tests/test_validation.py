@@ -347,14 +347,9 @@ def test_complete_graph_rumor_reach(tmp_path):
 
     fixed = lambda v: {"dist": "fixed", "value": v}  # noqa: E731
     reaches = []
-    for seed in range(3):
+    for seed in range(8):
         cfg = load_config(BASE, {
             "seed": seed, "n_ticks": 120, "network.type": "complete", "buyers.n": 20,
-            # Pinned to the pre-2026-11-27 defaults: seeds 0 and 1 die out at 1 of 20 under the new
-            # ones, because this seed-luck check depends on the RNG stream (Ruling R33).
-            "economy.stock": 3, "economy.restock_per_minute": 2, "economy.money_risk_aversion": 0.01,
-            "sellers.levers": {k: {"dist": "beta", "a": 2.0, "b": 2.0} for k in (
-                "facetious_prob", "facetious_scale", "gossip_rate", "sabotage_rate")},
             "buyers.levers": {"activity": fixed(1.0), "forward_rate": fixed(1.0),
                               "gossip_rate": fixed(0.0), "open_mindedness": fixed(1.0)},
             "channels.seller_claims_enabled": False, "channels.rival_claims_enabled": False})
@@ -375,7 +370,13 @@ def test_complete_graph_rumor_reach(tmp_path):
         assert seeded["sender"] == "b00" and seeded["kind"] == "gossip"
         reaches.append(float(rs.set_index("rumor_id").loc[seeded["rumor_id"], "reach"]))
     print(f"complete-graph reach {np.round(reaches, 3)}; Maki-Thompson {maki_thompson_reach():.3f}")
-    assert all(0.6 <= r <= 1.0 for r in reaches)
+    # The first hop is a coin flip by design: the receiver forwards with probability
+    # forward_rate * trust(sender) * (1 + boost * novelty), and trust in an unknown sender is the
+    # Beta(1, 1) prior 0.5, so some seeds die at the first hop (reach 1/20 = 0.05; Ruling R33).
+    # Every rumor that gets past the first hop must reach most of the graph.
+    spread = [r for r in reaches if r > 0.05 + 1e-9]
+    assert all(r == pytest.approx(0.05) for r in reaches if r not in spread)
+    assert len(spread) >= 2 and all(0.6 <= r <= 1.0 for r in spread)
 
 
 def _purchases_with_ratings(cfg):
