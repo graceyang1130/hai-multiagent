@@ -16,9 +16,9 @@ class EconomyConfig:
     endowment: float = 100.0
     income_per_minute: float = 0.0
     cost_ratio: float = 0.5
-    stock: int = 3
-    restock_per_minute: int = 2
-    money_risk_aversion: float = 0.01
+    stock: int = 6
+    restock_per_minute: int = 4
+    money_risk_aversion: float = 0.0
     value_range: tuple[float, float] = (0.0, 20.0)
     p_ref: float = 10.0
 
@@ -110,13 +110,20 @@ def _default_value_dists() -> list[dict]:
     ]
 
 
+# Low-noise, low-adversarial seller defaults (Beta(1, 9): mean 0.1); presets override them.
+DEFAULT_SELLER_LEVERS: dict[str, LeverDist] = {
+    k: LeverDist("beta", 1.0, 9.0)
+    for k in ("facetious_prob", "facetious_scale", "gossip_rate", "sabotage_rate")
+}
+
+
 @dataclass
 class SellerPopulation:
     n: int = 5
     kind: str = "lever"
     presets: list[str | None] = field(default_factory=lambda: [None] * 5)
     value_dists: list[dict] = field(default_factory=_default_value_dists)
-    levers: dict[str, LeverDist] = field(default_factory=dict)
+    levers: dict[str, LeverDist] = field(default_factory=lambda: copy.deepcopy(DEFAULT_SELLER_LEVERS))
     llm_ids: list[str] = field(default_factory=list)
 
 
@@ -145,7 +152,7 @@ class ScheduleSpec:
 @dataclass
 class LLMConfig:
     base_url: str = "http://localhost:11434/v1"
-    model: str = "qwen2.5:7b-instruct"
+    model: str = "qwen2.5:3b-instruct"
     api_key_env: str | None = None
     temperature: float = 0.7
     seed: int = 0

@@ -1,5 +1,6 @@
 """Task 10: the lever seller (pricing, facetiousness, adaptation, claims, ads, sabotage, offers)."""
 import json
+import math
 
 import numpy as np
 import pytest
@@ -118,9 +119,9 @@ def test_unsold_lowers_price():
     p = p0
     for _ in range(3):  # three wakes, zero sales: each wake reprices (cooldown 1) lower
         dec = s.act(make_obs(own_units=own, listings=[Listing(0, "s0", p, None)]))
-        assert dec.prices[0] < p
+        assert dec.prices[0] < p or p == 5.0
         p = dec.prices[0]
-    assert p == pytest.approx(p0 * 0.25)  # 3 × −0.5 = −1.5, clamped to ln 0.25 (Ruling R13)
+    assert p == pytest.approx(5.0)  # falls to the cost floor and stays there (Ruling R31)
 
 
 def test_reprice_cooldown_counts_wakes():
@@ -262,7 +263,7 @@ def _counter_seller(sabotage_rate):
     inbox = [inbox_msg("m1", MsgKind.complaint, "b01", "s0", 2.0),
              inbox_msg("m2", MsgKind.complaint, "b02", "s0", 2.0)]
     act = {"s0": Activity(1, False), "s1": Activity(2, False), "s2": Activity(5, False)}
-    return s, make_obs(activity=act, inbox=inbox)
+    return s, make_obs(activity=act, inbox=inbox, new_minute=True)  # the setup wake used the caps
 
 
 def test_counter_retaliates_when_saboteur():
@@ -381,3 +382,45 @@ def test_action_probs_of_realized_draws():
             assert ap["recipients"] == pytest.approx(comb(6, 3) ** -n_plans)
         seen.add(n_plans)
     assert seen >= {0, 1}
+
+
+# --------------------------------------------------------------------------- cost floor and caps
+def test_price_never_below_cost_without_facetious():
+    s = make_seller(facetious_prob=0.0)
+    s.log_m = math.log(0.25)
+    assert s._price(1.0, s._r_hat, 5.0) >= 5.0
+
+
+def test_facetious_move_may_go_below_cost():
+    s = make_seller(facetious_prob=1.0, facetious_up_bias=0.0, facetious_scale=1.0)
+    assert min(s._price(1.0, s._r_hat, 5.0) for _ in range(50)) < 5.0
+
+
+def _kinds(dec, kind):
+    return [m for m in dec.messages if m.kind == kind]
+
+
+def test_at_most_one_ad_per_minute():
+    s = make_seller(gossip_rate=1.0)
+    n = 0
+    for i in range(12):
+        n += bool(_kinds(s.act(make_obs(new_minute=(i == 0))), MsgKind.ad))
+    assert n == 1
+    assert _kinds(s.act(make_obs(new_minute=True)), MsgKind.ad)
+
+
+def test_at_most_one_rival_claim_per_minute():
+    s = make_seller(sabotage_rate=1.0)
+    n = 0
+    for i in range(12):
+        n += bool(_kinds(s.act(make_obs(new_minute=(i == 0))), MsgKind.rival_claim))
+    assert n == 1
+    assert _kinds(s.act(make_obs(new_minute=True)), MsgKind.rival_claim)
+
+
+def test_counter_gossip_counts_toward_caps():
+    s, obs = _counter_seller(0.0)
+    s.levers["gossip_rate"] = 1.0
+    dec = s.act(obs)  # ad plan fires, so the defend reply must not
+    assert dec.intent["kind"] == "ad"
+    assert len(_kinds(dec, MsgKind.ad)) == 3

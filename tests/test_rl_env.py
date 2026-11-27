@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from hmarket.sim.config import BuyerPopulation, LeverDist, NetworkConfig, SellerPopulation, SimConfig
+from hmarket.sim.config import EconomyConfig, BuyerPopulation, LeverDist, NetworkConfig, SellerPopulation, SimConfig
 from hmarket.sim.population import AgentSpec
 from hmarket.sim.utility import BuyerUtility
 from hmarket.sim.types import (
@@ -14,6 +14,8 @@ from hmarket.wrappers.rl_env import (
 
 ALWAYS = {"activity": LeverDist("fixed", value=1.0)}
 L, I, STOCK = 32, 16, 3
+# These round-trip tests are written for 3 units per seller (Ruling R32).
+STOCK3 = SimConfig(economy=EconomyConfig(stock=3))
 LF = 12  # listing features
 MASK = 5 + LF * L + 11 * I  # start of the listing mask
 
@@ -405,19 +407,19 @@ def test_encode_action_round_trips_seller_actions():
     for _ in range(50):
         pm, ci = rng.uniform(0.2, 3.0, 3), rng.uniform(0.0, 8.0, 3)
         a = _seller_action(pm, ci, int(rng.choice([0, 2])))
-        dec = decode_action(a, obs, "seller", spec=spec)
-        b = encode_action(dec, obs, "seller", spec=spec)
+        dec = decode_action(a, obs, "seller", spec=spec, cfg=STOCK3)
+        b = encode_action(dec, obs, "seller", spec=spec, cfg=STOCK3)
         np.testing.assert_allclose(b["price_mult"][:2], pm[:2], rtol=1e-5)  # 2 own units
         np.testing.assert_allclose(b["claim_inflation"][:2], ci[:2], rtol=1e-5, atol=1e-5)
         assert int(b["sabotage"]) == int(a["sabotage"])
-        again = decode_action(b, obs, "seller", spec=spec)
+        again = decode_action(b, obs, "seller", spec=spec, cfg=STOCK3)
         assert again.prices == pytest.approx(dec.prices)
         assert again.claims == pytest.approx(dec.claims) and again.messages == dec.messages
     # A listed, unchanged unit encodes its current price and claim, which decode leaves alone.
     listed = seller_obs()  # unit 1 lists at 9.0 = base, claim 11.0 = value
-    b = encode_action({}, listed, "seller", spec=spec)
+    b = encode_action({}, listed, "seller", spec=spec, cfg=STOCK3)
     np.testing.assert_allclose(b["price_mult"], [1.0, 1.0, 1.0])
-    assert decode_action(b, listed, "seller", spec=spec).prices == {2: pytest.approx(9.0)}
+    assert decode_action(b, listed, "seller", spec=spec, cfg=STOCK3).prices == {2: pytest.approx(9.0)}
 
 
 def test_encode_action_from_logged_events():
@@ -433,7 +435,7 @@ def test_encode_action_from_logged_events():
     sev = {"list": [{"unit_id": 2, "price": 18.0}],
            "message_send": [{"kind": "claim", "fields": {"about": "s0", "value": 15.5, "unit_id": 2}},
                             {"kind": "rival_claim", "fields": {"about": "s1", "value": 0.0}}]}
-    b = encode_action(sev, sobs, "seller", spec=seller_spec())
+    b = encode_action(sev, sobs, "seller", spec=seller_spec(), cfg=STOCK3)
     np.testing.assert_allclose(b["price_mult"], [1.0, 2.0, 1.0])
     np.testing.assert_allclose(b["claim_inflation"], [0.0, 2.0, 0.0])
     assert int(b["sabotage"]) == 2

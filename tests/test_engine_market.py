@@ -19,6 +19,8 @@ from hmarket.sim.reward import money_value
 from hmarket.sim.types import Decision, MsgFields, MsgKind, OutMessage
 
 ALWAYS = {"activity": LeverDist("fixed", value=1.0)}
+# Pre-2026-11-27 economy these tests were written against (Ruling R32).
+OLD_ECON = dict(stock=3, restock_per_minute=2, money_risk_aversion=0.01)
 B0, B1, S0, S1 = "b00", "b01", "s0", "s1"
 
 
@@ -29,6 +31,7 @@ def cfg(**kw) -> SimConfig:
     kw.setdefault("sellers", SellerPopulation(n=2, presets=[None, None],
                                               value_dists=SellerPopulation().value_dists[:2],
                                               levers=dict(ALWAYS)))
+    kw.setdefault("economy", EconomyConfig(**OLD_ECON))
     kw.setdefault("network", NetworkConfig(type="ring"))
     return SimConfig(**kw)
 
@@ -162,7 +165,7 @@ def test_one_purchase_per_clock_minute():
 
 
 def test_budget_enforced():
-    h = Harness(cfg(economy=EconomyConfig(endowment=5.0)))
+    h = Harness(cfg(economy=EconomyConfig(endowment=5.0, **OLD_ECON)))
     a, b = h.units(S0)
     h.step(s0=Decision(prices={a: 5.0, b: 5.5}))
     h.step(b00=Decision(purchase=b), b01=Decision(purchase=a))
@@ -534,7 +537,7 @@ def test_money_conserved():
 
 def test_bad_decisions_are_rejected_not_fatal(tmp_path):
     """Review Focus 1: bad numbers and ids are rejected and logged; the run completes."""
-    c = cfg(economy=EconomyConfig(endowment=20.0))
+    c = cfg(economy=EconomyConfig(endowment=20.0, **OLD_ECON))
     with EventWriter(tmp_path / "e.jsonl") as wr:
         eng = Engine(c, NullAgent, writer=wr, external={B0, B1, S0, S1})
         eng.reset()
@@ -709,7 +712,7 @@ def test_ad_about_a_rival_is_labelled_like_a_rival_claim():
 def test_income_is_rewarded():
     """I4: each new minute credits V(c + income) − V(c), so a buyer's rewards sum to
     Σ utility + V(end cash) − V(endowment)."""
-    c = cfg(seed=3, n_ticks=120, economy=EconomyConfig(income_per_minute=2.0))
+    c = cfg(seed=3, n_ticks=120, economy=EconomyConfig(income_per_minute=2.0, **OLD_ECON))
     log = MemWriter()
     eng = Engine(c, RandomTrader, writer=log)
     res = eng.run()

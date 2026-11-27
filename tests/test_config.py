@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from hmarket.sim.config import SimConfig, config_from_dict, config_hash, dump_config, load_config
+from hmarket.sim.config import LeverDist, SimConfig, config_from_dict, config_hash, dump_config, load_config
 
 BASE = Path(__file__).resolve().parent.parent / "configs" / "base.yaml"
 
@@ -94,3 +94,27 @@ def test_schedule_validation():
     with pytest.raises(ValueError):  # also when loaded from a dict
         config_from_dict({"n_ticks": 24, "schedules": [
             {"target": "s0", "lever": "markup", "value": 0.5, "at_tick": 24}]})
+
+
+def test_new_defaults():
+    cfg = SimConfig()
+    assert cfg.economy.stock == 6
+    assert cfg.economy.restock_per_minute == 4
+    assert cfg.economy.money_risk_aversion == 0.0
+    for k in ("facetious_prob", "facetious_scale", "gossip_rate", "sabotage_rate"):
+        assert cfg.sellers.levers[k] == LeverDist("beta", 1.0, 9.0)
+    assert cfg.llm.model == "qwen2.5:3b-instruct"
+
+
+def test_yaml_lever_override_keeps_other_defaults(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text("sellers:\n  levers:\n    sabotage_rate: {dist: fixed, value: 0.5}\n")
+    cfg = load_config(f)
+    assert cfg.sellers.levers["sabotage_rate"] == LeverDist("fixed", value=0.5)
+    assert cfg.sellers.levers["facetious_prob"] == LeverDist("beta", 1.0, 9.0)
+
+
+def test_default_lever_dicts_not_shared():
+    a, b = SimConfig(), SimConfig()
+    a.sellers.levers["gossip_rate"] = LeverDist("fixed", value=1.0)
+    assert b.sellers.levers["gossip_rate"] == LeverDist("beta", 1.0, 9.0)

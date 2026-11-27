@@ -79,14 +79,14 @@ def test_to_arrays_shapes(runs):
     df = load_transitions(runs)
     a = to_arrays(df)
     n = len(df)
-    assert a["obs"].shape == (n, obs_dim(32, 16, 3)) == (n, 609)
+    assert a["obs"].shape == (n, obs_dim(32, 16, 6)) == (n, 618)  # stock 6 (R32)
     assert a["obs"].dtype == np.float32 and np.isfinite(a["obs"]).all()
     assert a["reward"].shape == a["action_prob"].shape == a["heldout"].shape == (n,)
     assert a["heldout"].dtype == bool
     act = a["action"]  # I7: one array per action field; NaN where the field is the other role's
     assert set(act) == {"choice", "rate", "gossip", "gossip_value", "price_mult",
                         "claim_inflation", "sabotage"}
-    assert act["choice"].shape == (n,) and act["price_mult"].shape == (n, 3)
+    assert act["choice"].shape == (n,) and act["price_mult"].shape == (n, 6)
     buyer = (df["role"] == "buyer").to_numpy()
     assert np.isfinite(act["choice"][buyer]).all() and np.isnan(act["choice"][~buyer]).all()
     assert np.isfinite(act["price_mult"][~buyer]).all() and np.isnan(act["price_mult"][buyer]).all()

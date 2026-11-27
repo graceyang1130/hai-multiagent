@@ -1,14 +1,15 @@
 # LLM setup (Qwen, OpenAI-compatible)
 
 All LLM calls go through `hmarket.llm.client.LLMClient`, which speaks the OpenAI chat API.
-The default is a Qwen instruct model (`llm.model: qwen2.5:7b-instruct`). Changing models is a
+The default is the 3B Qwen instruct model (`llm.model: qwen2.5:3b-instruct`), installed locally via
+Ollama. 7B (`qwen2.5:7b-instruct`) stays the recommendation on Oscar/vLLM. Changing models is a
 config change only: edit `llm.model` and `llm.base_url` (and `llm.api_key_env` if the server
 needs a key, naming the environment variable that holds it).
 
 ## Laptop: Ollama
 
 ```bash
-ollama pull qwen2.5:7b-instruct      # or a newer Qwen instruct tag that fits your RAM
+ollama pull qwen2.5:3b-instruct      # laptop default; 7B on Oscar; or a newer Qwen instruct tag that fits your RAM
 ollama serve                          # serves http://localhost:11434/v1
 ```
 
@@ -52,5 +53,5 @@ means success.
 
 At setup, pick the current Qwen instruct release that fits the available hardware and record
 the exact tag in `configs/base.yaml` (`llm.model`) and in `CLAUDE.md`, so every run uses the same
-model. If you choose something newer than `qwen2.5:7b-instruct`, update that default too.
+model. If you choose something newer than `qwen2.5:3b-instruct`, update that default too.
 (`CLAUDE.md` is updated by the project owner, not by task code.)

@@ -1,7 +1,7 @@
 # Default simulation config; mirrors SimConfig() defaults.
-# Calibrated 2026-11-26 (python -m hmarket.sweeps.calibrate): economy.cost_ratio 0.5 and the
-# default markup lever distribution Beta(2, 2) on [0, 1] (center 0.5) give a build_then_milk /
-# honest profit ratio of 1.09 (5 seeds; in the [0.8, 1.25] band). See CLAUDE.md Status.
+# Defaults changed 2026-11-27 (cost floor, stock 6 / restock 4, risk-neutral money, seller levers
+# Beta(1, 9) for facetious_prob/scale, gossip_rate, sabotage_rate). Calibration is pending (Task 4);
+# the 2026-11-26 calibration (cost_ratio 0.5, markup Beta(2, 2)) predates these. See CLAUDE.md.
 seed: 0
 n_ticks: 360
 ticks_per_minute: 12
@@ -11,9 +11,9 @@ economy:
   endowment: 100.0
   income_per_minute: 0.0
   cost_ratio: 0.5
-  stock: 3
-  restock_per_minute: 2
-  money_risk_aversion: 0.01
+  stock: 6
+  restock_per_minute: 4
+  money_risk_aversion: 0.0
   value_range:
   - 0.0
   - 20.0
@@ -108,12 +108,32 @@ sellers:
   - type: normal
     mu: 6
     sigma: 2
-  levers: {}
+  levers:
+    facetious_prob:
+      dist: beta
+      a: 1.0
+      b: 9.0
+      value: null
+    facetious_scale:
+      dist: beta
+      a: 1.0
+      b: 9.0
+      value: null
+    gossip_rate:
+      dist: beta
+      a: 1.0
+      b: 9.0
+      value: null
+    sabotage_rate:
+      dist: beta
+      a: 1.0
+      b: 9.0
+      value: null
   llm_ids: []
 schedules: []
 llm:
   base_url: http://localhost:11434/v1
-  model: qwen2.5:7b-instruct
+  model: qwen2.5:3b-instruct
   api_key_env: null
   temperature: 0.7
   seed: 0

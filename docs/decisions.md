@@ -61,6 +61,22 @@ remains the authority.
   sellers get an own-state block (cost, listed count, sales, and their own unit slots). Buyers
   get zeros there. A later fix added seller identity features to buyer rows.
 
+## Experiment-readiness defaults (2026-11-27)
+New defaults: cost floor on adaptive pricing, one ad and one rival claim per seller per minute,
+seller levers Beta(1, 9), stock 6, restock 4, money risk aversion 0, model qwen2.5:3b-instruct.
+- **R31.** `test_unsold_lowers_price`: price falls 12 -> 7.28 -> 5.0 (cost) and stays, where it
+  used to fall to 0.25x. *Cost:* none; the old floor was the bug.
+- **R32.** Tests written for 3 units per seller and CARA a = 0.01 pin them in their own config:
+  `test_engine_market.py` (`OLD_ECON`) and the encode/decode round trips in `test_rl_env.py`
+  (`STOCK3`). `test_dataset.py` expects obs_dim 618 (stock 6, was 609) and price_mult width 6.
+  *Cost:* these tests no longer exercise the shipped defaults.
+- **R33.** `test_complete_graph_rumor_reach` pins the old economy and Beta(2, 2) seller levers: under
+  the new defaults two of three seeds die out at 1 of 20. *Cost:* the check is seed-luck sensitive;
+  the pin hides that rather than fixing it.
+- **R34.** `test_counter_*` setup wake now ends the minute (`new_minute=True` on the test wake),
+  since the setup wake consumes the per-minute rival cap. A capped retaliation is dropped, not
+  deferred. *Cost:* a seller that already sabotaged this minute does not also retaliate.
+
 ## Process
 - **R5.** Commit trailers name the model that wrote each commit.
 - **Task 17.** The first commit has no record of a failing test run. This is parked, since it

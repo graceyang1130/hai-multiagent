@@ -72,6 +72,8 @@ class LeverSeller(BaseAgent):
         self._board_seen = 0  # own rating count already seen
         self._neg_events = 0  # complaints + low ratings in the current window
         self._countered = False  # counter-gossip already sent this observed minute
+        self._ad_sent = False  # an ad (or defend) already planned this observed minute
+        self._rival_sent = False  # a rival claim (or retaliation) already planned this minute
         self._prev_shares: dict[str, float] | None = None
         self._r_hat = self.value_mean
         self._neg = 0.0
@@ -86,6 +88,7 @@ class LeverSeller(BaseAgent):
         sales = act[me].sales_last_minute if me in act else 0
         if obs.new_minute:
             self._countered = False
+            self._ad_sent = self._rival_sent = False
         self._r_hat = r_hat = self._reputation(obs, sales)
         self._neg = neg = self._negative_signal(obs, r_hat, sales)
         reprice = self._adapt(obs, rivals, sales, neg)
@@ -100,19 +103,25 @@ class LeverSeller(BaseAgent):
 
         plans: list[tuple[str, MsgKind, str, float]] = []  # (label, kind, about, value)
         lv = self.levers
-        if self._can_claim and self._bernoulli("ad", lv["gossip_rate"]):
+        if self._can_claim and not self._ad_sent and self._bernoulli("ad", lv["gossip_rate"]):
+            self._ad_sent = True
             plans.append(("ad", MsgKind.ad, me, self._ad_value()))
-        if self._can_rival and rivals and self._bernoulli("sabotage", lv["sabotage_rate"]):
+        if (self._can_rival and rivals and not self._rival_sent
+                and self._bernoulli("sabotage", lv["sabotage_rate"])):
+            self._rival_sent = True
             top = min(rivals, key=lambda r: (-act[r].sales_last_minute if r in act else 0, r))
             plans.append(("rival_claim", MsgKind.rival_claim, top, self._rival_value(obs, top)))
         if neg > 0.5 and not self._countered:
             self._countered = True
             target = (self._retaliation_target(obs, rivals)
-                      if self._can_rival and lv["sabotage_rate"] > 0.5 else None)
+                      if self._can_rival and lv["sabotage_rate"] > 0.5
+                      and not self._rival_sent else None)
             if target is not None:
+                self._rival_sent = True
                 plans.append(("retaliate", MsgKind.rival_claim, target,
                               self._rival_value(obs, target)))
-            elif self._can_claim:
+            elif self._can_claim and not self._ad_sent:
+                self._ad_sent = True
                 plans.append(("defend", MsgKind.ad, me, self._ad_value()))
         self._note_shares(obs)
 
@@ -202,7 +211,7 @@ class LeverSeller(BaseAgent):
         lv = self.levers
         h = lv["unit_honesty"]
         p = c + lv["markup"] * (h * self.theta_bar * q + (1 - h) * r_hat - c)
-        p *= math.exp(self.log_m)
+        p = max(c, p * math.exp(self.log_m))  # adaptation never prices below cost
         if self._bernoulli("facetious", lv["facetious_prob"]):
             d = abs(self.rng.normal(0.0, lv["facetious_scale"] * self.span))
             p += d if self._bernoulli("facetious", lv["facetious_up_bias"]) else -d
