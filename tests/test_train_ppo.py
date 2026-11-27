@@ -8,7 +8,7 @@ pytest.importorskip("stable_baselines3")
 from hmarket.sim.config import SimConfig  # noqa: E402
 from hmarket.train.bc import train_bc  # noqa: E402
 from hmarket.train.ppo import train_ppo  # noqa: E402
-from tests.test_train_bc import make_runs  # noqa: E402
+from _helpers import make_runs  # noqa: E402
 
 KEYS = {"agent", "role", "steps", "seed", "wall_time_s", "episode_rewards", "obs_dim", "nvec",
         "init"}

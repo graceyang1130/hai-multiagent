@@ -1,31 +1,17 @@
 """Task 8: behavior cloning from lever-agent logs into an SB3 policy."""
 import json
-from pathlib import Path
 
 import pytest
 
 pytest.importorskip("stable_baselines3")
 
 from hmarket.data.dataset import load_transitions, split  # noqa: E402
-from hmarket.sim.config import SimConfig, dump_config, config_from_dict  # noqa: E402
-from hmarket.sweeps.run import plan_sweep, run_configs, write_index  # noqa: E402
+from hmarket.sim.config import SimConfig  # noqa: E402
 from hmarket.train.bc import train_bc  # noqa: E402
+from _helpers import make_runs  # noqa: E402
 
 KEYS = {"role", "n_train", "n_val", "epochs", "train_loss", "val_loss", "val_acc", "seed",
         "obs_dim", "nvec"}
-
-
-def make_runs(tmp_path: Path, stock: int = 6) -> tuple[list[Path], SimConfig]:
-    d = dump_config(SimConfig(n_ticks=48))
-    d["economy"]["stock"] = stock
-    base = config_from_dict(d)
-    sweep = {"name": "bc", "n_points": 4, "seeds_per_point": 1, "sweep_seed": 0,
-             "factors": {"network.type": ["complete", "watts_strogatz"]},
-             "heldout": [{"network.type": "watts_strogatz"}]}
-    cfgs = plan_sweep(base, sweep)
-    dirs = run_configs(cfgs, tmp_path, compress=True)
-    write_index(cfgs, dirs, tmp_path)
-    return dirs, base
 
 
 @pytest.fixture(scope="module")
