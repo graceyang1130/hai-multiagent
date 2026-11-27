@@ -51,7 +51,8 @@ means success.
 
 ## Pinning the model
 
-At setup, pick the current Qwen instruct release that fits the available hardware and record
-the exact tag in `configs/base.yaml` (`llm.model`) and in `CLAUDE.md`, so every run uses the same
-model. If you choose something newer than `qwen2.5:3b-instruct`, update that default too.
+The pin is `qwen2.5:3b-instruct` locally (the default in `configs/base.yaml`, `llm.model`) and
+`qwen2.5:7b-instruct` on Oscar (set `llm.model` and `llm.base_url` there). Every run records the
+model in its config, so keep to these tags. If you move to a newer release, update
+`configs/base.yaml` and `CLAUDE.md` together.
 

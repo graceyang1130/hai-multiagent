@@ -105,9 +105,23 @@ Originally listed here as deliberately not fixed:
 - Qwen: `qwen2.5:3b-instruct` installed locally and pinned as the default; 7B on Oscar.
 
 - **R36.** End-to-end smoke (2026-11-27, `results/smoke/`): the PPO policy (20 000 steps) earned
-  reward 0.0 on all 5 eval seeds, so it does not buy; numbers are in `README.md` -> "Where we
-  are". The pipeline works end to end; the result is not a finding. *Cost:* real training needs
-  more steps or a reward/exploration review before any learned-vs-lever claim.
+  reward 0.0 on all 5 eval seeds. Cause: evaluation took the per-head argmax, and the 33-way
+  choice head's argmax is "wait" even when buying holds most of the probability mass, so the
+  evaluated agent never bought. Training reward was not zero (first-30 episodes mean 4.7, last-30
+  mean 8.4). Superseded by R37; numbers are in `README.md` -> "Where we are". *Cost:* any earlier
+  "learned agents need more training" reading was wrong.
+- **R37.** `PolicyAgent` samples each MultiDiscrete head from the policy's distribution with the
+  agent's own RNG stream (inverse CDF), default `deterministic=False`; `--deterministic` keeps
+  the argmax (`model.predict`). Overrides spec 6.4 "calls the saved policy deterministically":
+  argmax always waits (R36), and SB3's own `deterministic=False` samples from an unseeded torch
+  RNG, which would break byte-identical logs. Evaluation output records model path + sha256,
+  agent, seeds, mode and config hash (`eval_summary.json`, `policy.json`). *Cost if wrong:*
+  evaluation is a stochastic-policy estimate, not the greedy policy; a seed fully determines it.
+- **R38.** `configs/sweeps/adversarial.yaml` deviates from the proposal's "share of skeptic
+  buyers": buyers have a single population preset, so it sweeps the skeptic levers
+  (`rumor_susceptibility`, `open_mindedness`, `echo_dedup`) instead. *Cost if wrong:* it varies
+  how skeptical every buyer is, not how many buyers are skeptical; mixed populations need new
+  config support.
 
 ## Parked minor issues (final review)
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.

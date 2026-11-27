@@ -127,7 +127,7 @@ CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
 docs/llm-setup.md         Qwen via Ollama (laptop) / vLLM (GPU), model pinning, ping check
-docs/decisions.md         build rulings (R1–R36) + parked issues: what was decided, cost if wrong
+docs/decisions.md         build rulings (R1–R38) + parked issues: what was decided, cost if wrong
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
 docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
 docs/superpowers/specs/2026-11-27-experiment-readiness-design.md   experiment-readiness design (settled decisions, studies, training)
@@ -184,4 +184,5 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   Tasks 1-11). Decisions above settled; study runner, analysis table, gzip logs, BC/PPO/evaluate
   pipeline and live LLM tests added. 352 tests pass, 2 live-LLM tests pass with
   `HMARKET_LLM_LIVE=1`. Smoke numbers and notes for the team: `README.md` -> "Where we are".
-  Open: the 20k-step PPO smoke policy earned 0 reward (R36), so learned agents need more training.
+  Open: the 20k-step PPO smoke policy trails the lever buyer under sampled evaluation (R36/R37;
+  numbers in README); train longer before any learned-agent claim.

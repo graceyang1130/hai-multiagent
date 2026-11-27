@@ -49,9 +49,12 @@ branch `grace`. The latest commits are local only and haven't been pushed.
 - **Training:** `train/bc.py`, `train/ppo.py`, `train/evaluate.py` for one learned buyer or seller.
 
 **Smoke run (2 seeds, `results/smoke/`):** buyer_surplus by rung r1..r6 = 707, 672, 706, 1034,
-721, 729. BC val_acc 0.880. PPO for 20 000 steps took 100 s, but the learned buyer earned 0 on
-eval seeds 100-104 against 7.6-54.9 for the lever buyer (mean_diff -33.3, 95% CI [-49.7, -17.1]),
-so it needs more steps or a review before any learned-agent claim.
+721, 729. BC val_acc 0.880. PPO for 20 000 steps took 100 s (training reward rose from a
+first-30 mean of 4.7 to a last-30 mean of 8.4). Evaluated with sampled actions (R37) on seeds
+100-104, the learned buyer earned 18.6, -12.4, 17.5, -9.2, 16.9 against 54.9, 7.6, 14.1, 41.6,
+48.5 for the lever buyer: mean_diff -27.1, 95% bootstrap CI [-41.7, -11.6]. It buys, but is
+worse than the lever buyer; the earlier "earns 0" result was the argmax-always-waits artifact
+(R36). A 20k-step smoke policy is a pipeline check, not a finding.
 
 **Notes for the team:**
 - Rumors die at the first hop about half the time (unseen-sender trust prior 0.5), so diffusion
@@ -164,7 +167,7 @@ python -m hmarket.sweeps.run --base configs/base.yaml --sweep configs/sweeps/exa
 - **Seeds:** point `i`, seed `k` uses seed `1000*i + k`.
 - **Index:** `index.csv` lists every run.
 
-To recalibrate the defaults, run this. Use a fresh `--out`, because there's no `--overwrite` yet.
+To recalibrate the defaults, run this. Use a fresh `--out` (or pass `--overwrite`).
 
 ```bash
 python -m hmarket.sweeps.calibrate --out results/calibration2 --workers 4
@@ -183,7 +186,7 @@ python -m hmarket.analysis.table --index results/ablation/index.csv   # -> metri
 - **Sweeps** for the three focus areas: `configs/sweeps/{diffusion,facetious,adversarial}.yaml`.
 - **Gzip:** sweeps and studies write `events.jsonl.gz` by default. `hmarket.run --gzip` does it
   for a single run. Loaders read either form.
-- **Output:** `summary.csv` has one row per condition with means and bootstrap 95% CIs.
+- **Output:** `summary.csv` has one row per condition with means and t-based 95% CIs.
 
 ### Training a learned agent
 
@@ -199,7 +202,11 @@ python -m hmarket.train.evaluate --model results/train/ppo/model.zip --agent b00
 - **Needs** the `train` extra: `.venv/bin/pip install -e '.[train]'`.
 - **BC** clones lever-agent actions from logs (prints `val_acc`). **PPO** trains one agent among
   lever agents, optionally from the BC init. **Evaluate** pairs the learned agent with a lever
-  agent on the same seeds and writes `eval.csv` and `eval_summary.json` (`mean_diff`, `ci95`).
+  agent on the same seeds and writes `eval.csv` and `eval_summary.json` (`mean_diff`, `ci95`,
+  plus the model path and sha256, agent, seeds, mode and config hash).
+- **Sampling is the default** (R37): the policy samples each action head with the agent's own
+  RNG, so a seed reproduces the run exactly. `--deterministic` takes the argmax instead, which
+  almost always waits and so earns nothing; use it only to inspect the greedy policy.
 - `configs/train/*.yaml` draw the run length per seed (`n_ticks_range`).
 
 ### LLM agents
@@ -277,5 +284,5 @@ The dates are a proposal for the team to adjust. The presentation is on Dec 8 or
 Known caveats to report or fix:
 - full-information efficiency is 0.734 against the MILP bound (5 seeds, new defaults), so also report
   `efficiency_vs_full_info`;
-- the placebo validation test has a thin margin;
+- the placebo validation test has a thin margin (not rechecked after the latest default changes);
 - minor parked issues are listed in `docs/decisions.md`.
