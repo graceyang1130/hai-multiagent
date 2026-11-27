@@ -53,7 +53,7 @@ Record each decision here (or in `docs/decisions.md` once there are several), wi
       `hmarket.wrappers.llm_agent` (free-text messages), on the same engine, log and metrics, so
       the study can compare them. Which to train first is an experiment choice.
 - [x] Market parameters balanced so honest and deceptive strategies compete: cost ratio 0.5, markup
-      Beta(2, 2), stock 6 / restock 4; milk/honest profit ratio 0.97, all 12 grid points in band.
+      Beta(2, 2), stock 6 / restock 4; milk/honest profit ratio 0.97, all 12 grid points in the band [0.8, 1.25].
 - [x] Messages carry information: every message has structured `fields` plus text; ground-truth
       labels (is_lie, is_lie_mean, is_sabotage, is_fabricated, is_distortion) come from fields,
       and lever buyers score each source's reports against their own purchases. Seller ads and
@@ -171,11 +171,11 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   LLM client/agent wrapper, PettingZoo env, transition dataset (obs, encoded actions, action
   probabilities), LHS sweeps with held-out tags, calibration. Usage in `README.md`.
   - **Calibrated defaults:** `economy.cost_ratio = 0.5`, markup Beta(2, 2); build_then_milk /
-    honest profit ratio 0.97 (all grid points 0.88-1.03), sell-through ~0.90, buyer end cash ~3 of
+    honest profit ratio 0.97 (all grid points 0.88-1.03, inside the band [0.8, 1.25]), sell-through ~0.90, buyer end cash ~3 of
     100. Results: `results/calibration/summary.json` (recomputed 2026-11-27 on the new defaults).
-  - Known issues: demand saturation (above); full-information efficiency 0.743 vs the MILP bound
-    (design aim 0.85; the bound assumes unit-level knowledge, so also report
-    `efficiency_vs_full_info`); the placebo validation test has a thin margin.
+  - Known issues: full-information efficiency is 0.734 vs the MILP bound (5 seeds at the
+    2026-11-27 defaults; design aim 0.85; the bound assumes unit-level knowledge, so also report
+    `efficiency_vs_full_info`); the placebo validation test has a thin margin (not rechecked).
   - The fix wave changed run outputs: config hashes (now cover `configs/presets.yaml`), RL
     `obs_dim` (481 -> 609, then 618 at the 2026-11-27 defaults), LLM cache keys, and event labels/rumor ids. Old run
     directories and caches are not comparable.
@@ -183,11 +183,5 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
 - 2026-11-27: **Experiment-ready** (plan `docs/superpowers/plans/2026-11-27-experiment-readiness.md`,
   Tasks 1-11). Decisions above settled; study runner, analysis table, gzip logs, BC/PPO/evaluate
   pipeline and live LLM tests added. 352 tests pass, 2 live-LLM tests pass with
-  `HMARKET_LLM_LIVE=1`. Smoke (`results/smoke/`, 2 seeds): ablation buyer_surplus mean by rung
-  r1 707, r2 672, r3 706, r4 1034, r5 721, r6 729; BC val_acc 0.880; PPO 20k steps (100 s) works
-  but the policy earned 0 reward on eval seeds 100-104 (lever 7.6-54.9; mean_diff -33.3, CI
-  [-49.7, -17.1]), so training needs more steps or a review before any learned-agent claim.
-  - **Notes for the team:** rumors die at the first hop about half the time (unseen-sender trust
-    prior 0.5), so diffusion studies should seed several rumors per run. At the new defaults
-    buyers end with ~3 of 100 cash (budget-bound) and sell-through barely changes with reputation
-    (0.895 vs 0.890) while buyer surplus and top-seller share do respond.
+  `HMARKET_LLM_LIVE=1`. Smoke numbers and notes for the team: `README.md` -> "Where we are".
+  Open: the 20k-step PPO smoke policy earned 0 reward (R36), so learned agents need more training.

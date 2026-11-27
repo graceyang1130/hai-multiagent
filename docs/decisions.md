@@ -104,11 +104,10 @@ Originally listed here as deliberately not fixed:
   default stays 360);
 - Qwen: `qwen2.5:3b-instruct` installed locally and pinned as the default; 7B on Oscar.
 
-- **R36.** End-to-end smoke (2026-11-27, `results/smoke/`, git-ignored): 2-seed ablation, BC, PPO
-  20 000 steps, evaluation on seeds 100-104. The PPO policy earned reward 0.0 in all 5 eval
-  seeds against lever 7.6-54.9, so after 20k steps it does not buy (mean_diff -33.3, CI [-49.7,
-  -17.1]). The pipeline is verified end to end; the numbers are not a result. *Cost:* real
-  training needs more steps or a reward/exploration review before any learned-vs-lever claim.
+- **R36.** End-to-end smoke (2026-11-27, `results/smoke/`): the PPO policy (20 000 steps) earned
+  reward 0.0 on all 5 eval seeds, so it does not buy; numbers are in `README.md` -> "Where we
+  are". The pipeline works end to end; the result is not a finding. *Cost:* real training needs
+  more steps or a reward/exploration review before any learned-vs-lever claim.
 
 ## Parked minor issues (final review)
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.

@@ -42,7 +42,7 @@ branch `grace`. The latest commits are local only and haven't been pushed.
 - **Sweeps:**
   - Latin-hypercube sweeps with held-out conditions;
   - a calibration grid that sets the defaults so honest and deceptive sellers earn comparable
-    profits (ratio 1.09).
+    profits (ratio 0.97, all grid points 0.88-1.03).
 
 - **Studies and analysis:** `sweeps/study.py` runs named conditions x seeds (ablation ladder,
   small LLM market); `analysis/table.py` turns an index into `metrics.csv` and `summary.csv`.
@@ -275,7 +275,7 @@ The dates are a proposal for the team to adjust. The presentation is on Dec 8 or
 5. **Analysis, figures and talk (~Dec 5–8).** Then the paper (~Dec 9–11).
 
 Known caveats to report or fix:
-- full-information efficiency is 0.743 against the MILP bound, so also report
+- full-information efficiency is 0.734 against the MILP bound (5 seeds, new defaults), so also report
   `efficiency_vs_full_info`;
 - the placebo validation test has a thin margin;
 - minor parked issues are listed in `docs/decisions.md`.
