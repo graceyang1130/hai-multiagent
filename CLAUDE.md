@@ -76,6 +76,8 @@ All settled 2026-11-27 (design: `docs/superpowers/specs/2026-11-27-experiment-re
 - [x] **Run length.** `n_ticks_range` draws the length per seed; used in `configs/train/*.yaml`
   (base default stays 360).
 - [x] **Qwen model.** `qwen2.5:3b-instruct` installed locally and pinned as the default; 7B on Oscar.
+      Assumption (unverified): the Oscar tag is `qwen2.5:7b-instruct`. Confirm against what Oscar's
+      vLLM serves before the first Oscar run and update `docs/llm-setup.md` if it differs.
 
 ## Milestones
 
