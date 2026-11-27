@@ -188,8 +188,8 @@ class SimConfig:
             self.n_ticks_range = (lo, hi)
             if lo <= 0 or lo > hi:
                 raise ValueError(f"n_ticks_range must satisfy 0 < lo <= hi, got {(lo, hi)}")
-            if lo % self.ticks_per_minute != 0:
-                raise ValueError("n_ticks_range lower bound must be a multiple of ticks_per_minute")
+            if lo % self.ticks_per_minute != 0 or hi % self.ticks_per_minute != 0:
+                raise ValueError("n_ticks_range bounds must be multiples of ticks_per_minute")
             shortest = lo
         for sch in self.schedules:
             if sch.at_tick is not None and not 0 <= sch.at_tick < shortest:

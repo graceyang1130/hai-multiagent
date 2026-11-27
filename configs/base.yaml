@@ -6,6 +6,7 @@ seed: 0
 n_ticks: 360
 ticks_per_minute: 12
 end_warning_minutes: null
+n_ticks_range: null
 eps_lie: 1.0
 economy:
   endowment: 100.0

@@ -70,7 +70,7 @@ def test_never_awake_retries_then_raises():
     rare = cfg_for(n_ticks=12, buyers=BuyerPopulation(
         levers={"activity": LeverDist("fixed", value=0.05)}))
     env = SingleAgentEnv(rare, "b00")
-    obs, info = env.reset()
+    obs, info = env.reset(seed=1)
     assert obs[4] == 1.0  # awake flag
     assert "episode_seed" in info
 

@@ -366,8 +366,9 @@ def test_external_agents_get_observations():
 
 def test_engine_uses_realized_length(tmp_path):
     from hmarket.sim.config import run_length
-    cfg = awake_cfg(n_ticks=48, n_ticks_range=(24, 48), end_warning_minutes=1, seed=3)
+    cfg = awake_cfg(n_ticks=48, n_ticks_range=(24, 48), end_warning_minutes=1, seed=2)
     n = run_length(cfg)
+    assert n != cfg.n_ticks  # the draw differs from n_ticks, so the test can fail
     make, store = scripted_factory()
     eng, _, events = run_logged(cfg, tmp_path / "e.jsonl", make)
     assert eng.n_ticks == n and eng.tick == n

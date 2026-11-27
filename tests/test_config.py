@@ -138,6 +138,7 @@ def test_range_validation():
     for kw in (
         {"n_ticks_range": (301, 420)},
         {"n_ticks_range": (420, 300)},
+        {"n_ticks_range": (300, 425)},
         {"n_ticks_range": (0, 120)},
         {"n_ticks_range": (-12, 120)},
         {"n_ticks_range": (120, 240),
