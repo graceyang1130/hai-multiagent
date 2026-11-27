@@ -6,12 +6,12 @@ import pytest
 pytest.importorskip("stable_baselines3")
 
 from hmarket.data.dataset import load_transitions, split  # noqa: E402
-from hmarket.sim.config import SimConfig  # noqa: E402
+from hmarket.sim.config import SimConfig, config_hash  # noqa: E402
 from hmarket.train.bc import train_bc  # noqa: E402
 from _helpers import make_runs  # noqa: E402
 
 KEYS = {"role", "n_train", "n_val", "epochs", "train_loss", "val_loss", "val_acc", "seed",
-        "obs_dim", "nvec"}
+        "obs_dim", "nvec", "val_majority_baseline", "runs", "config_hash"}
 
 
 @pytest.fixture(scope="module")
@@ -28,6 +28,10 @@ def test_bc_trains_and_saves(runs, tmp_path, role):
     assert json.loads((tmp_path / "train.json").read_text())["role"] == role
     PPO.load(tmp_path / "model.zip")
     assert len(res["train_loss"]) == 2 and res["train_loss"][-1] <= res["train_loss"][0]
+    assert 0 < res["val_majority_baseline"] <= 1
+    assert sorted(res["runs"]) == sorted(str(d) for d in dirs)
+    assert res["config_hash"] == config_hash(cfg)
+    assert json.loads((tmp_path / "train.json").read_text())["runs"] == res["runs"]
 
 
 def test_bc_excludes_heldout(runs, tmp_path):

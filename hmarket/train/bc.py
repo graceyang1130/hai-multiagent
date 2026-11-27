@@ -18,7 +18,7 @@ import pandas as pd
 import torch
 
 from hmarket.data.dataset import load_transitions, split, to_arrays
-from hmarket.sim.config import SimConfig, load_config
+from hmarket.sim.config import SimConfig, config_hash, load_config
 from hmarket.train.actions import ActionTable
 from hmarket.train.env import SingleAgentEnv
 
@@ -42,6 +42,15 @@ def _encode(df: pd.DataFrame, table: ActionTable, obs_dim: int, max_listings: in
     acts = np.stack(acts)
     # from_env does not range-check discrete fields; keep logged actions inside nvec
     return arr["obs"], np.clip(acts, 0, table.nvec - 1)
+
+
+def _majority_share(acts, role, stock) -> float:
+    """Share of the most common class on the head(s) `_loss_acc` scores (mean over the first
+    `stock` heads for a seller); NaN with no rows."""
+    if not len(acts):
+        return float("nan")
+    cols = [0] if role == "buyer" else range(stock)
+    return float(np.mean([np.bincount(acts[:, c]).max() / len(acts) for c in cols]))
 
 
 def _loss_acc(policy, obs, acts, role, stock):
@@ -104,7 +113,9 @@ def train_bc(run_dirs, role: str, cfg: SimConfig, out, epochs: int = 20, batch_s
     val_acc = _loss_acc(policy, vo, va, role, stock)[1] if len(vo) else float("nan")
     model.save(out / "model.zip")
     res = {"role": role, "n_train": len(xo), "n_val": len(vo), "epochs": epochs,
-           "train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, "seed": seed,
+           "train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc,
+           "val_majority_baseline": _majority_share(va, role, stock), "seed": seed,
+           "runs": [str(d) for d in run_dirs], "config_hash": config_hash(cfg),
            "obs_dim": obs_dim, "nvec": table.nvec.tolist()}
     (out / "train.json").write_text(json.dumps(res, indent=2))
     return res
@@ -134,7 +145,8 @@ def main(argv: list[str] | None = None) -> dict:
     res = train_bc(_expand_runs(args.runs), args.role, load_config(args.config), args.out,
                    epochs=args.epochs, seed=args.seed)
     print(f"{res['role']}: n_train={res['n_train']} n_val={res['n_val']} "
-          f"val_acc={res['val_acc']:.3f}; saved {args.out / 'model.zip'}")
+          f"val_acc={res['val_acc']:.3f} "
+          f"(majority baseline {res['val_majority_baseline']:.3f}); saved {args.out / 'model.zip'}")
     return res
 
 
