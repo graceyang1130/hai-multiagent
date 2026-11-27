@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
+import gzip
+import io
 import json
 import math
 from enum import Enum
@@ -45,19 +47,43 @@ class EventWriter:
 
     def __enter__(self) -> "EventWriter":
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._f = open(self.path, "w", encoding="utf-8", newline="\n")
+        if self.path.suffix == ".gz":
+            # mtime=0 and an empty filename keep the gzip header, hence the bytes, deterministic
+            self._raw = open(self.path, "wb")
+            gz = gzip.GzipFile(filename="", mode="wb", fileobj=self._raw, mtime=0)
+            self._f = io.TextIOWrapper(gz, encoding="utf-8", newline="\n")
+        else:
+            self._raw = None
+            self._f = open(self.path, "w", encoding="utf-8", newline="\n")
         return self
 
     def __exit__(self, *exc) -> None:
-        self._f.close()
-        self._f = None
+        self._f.close()  # closes the GzipFile, which leaves the fileobj it was given open
+        if self._raw is not None:
+            self._raw.close()
+        self._f = self._raw = None
 
     def write(self, event: dict) -> None:
         self._f.write(dumps(event) + "\n")
 
 
+def events_path(run_dir) -> Path:
+    """The run's event log: `events.jsonl.gz` or `events.jsonl` (exactly one must exist)."""
+    run_dir = Path(run_dir)
+    gz, plain = run_dir / "events.jsonl.gz", run_dir / "events.jsonl"
+    if gz.exists() and plain.exists():
+        raise ValueError(f"{run_dir} has both events.jsonl and events.jsonl.gz")
+    if gz.exists():
+        return gz
+    if plain.exists():
+        return plain
+    raise FileNotFoundError(f"no events.jsonl[.gz] in {run_dir}")
+
+
 def read_events(path) -> Iterator[dict]:
-    with open(path, encoding="utf-8") as f:
+    path = Path(path)
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as f:
         for line in f:
             if line.strip():
                 yield json.loads(line)

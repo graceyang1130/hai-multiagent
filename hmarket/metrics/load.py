@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from hmarket.events.writer import read_events
+from hmarket.events.writer import events_path, read_events
 
 
 def mean(xs) -> float:
@@ -55,7 +55,7 @@ class RunData:
 
 def load_run(run_dir) -> RunData:
     run_dir = Path(run_dir)
-    records = list(read_events(run_dir / "events.jsonl"))
+    records = list(read_events(events_path(run_dir)))
     by_type: dict[str, list[dict]] = defaultdict(list)
     for e in records:
         by_type[e["type"]].append(e)

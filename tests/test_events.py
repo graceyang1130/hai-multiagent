@@ -67,3 +67,40 @@ def test_mixed_dict_keys_normalized_to_str(tmp_path):
     ev = next(read_events(p))
     assert ev["d"] == {"3": "a", "x": "b", "ad": 1, "10": "c"}
     assert list(ev["d"]) == sorted(ev["d"])
+
+
+def _small_cfg(seed=3):
+    from hmarket.sim.config import (BuyerPopulation, NetworkConfig, SellerPopulation,
+                                    SimConfig)
+    return SimConfig(buyers=BuyerPopulation(n=4),
+                     sellers=SellerPopulation(n=2, presets=[None, None],
+                                              value_dists=SellerPopulation().value_dists[:2]),
+                     network=NetworkConfig(type="ring"), n_ticks=24, seed=seed)
+
+
+def test_gzip_byte_identical(tmp_path):
+    from hmarket.run import run_simulation
+    a = run_simulation(_small_cfg(), tmp_path / "a", compress=True)
+    b = run_simulation(_small_cfg(), tmp_path / "b", compress=True)
+    assert (a / "events.jsonl.gz").read_bytes() == (b / "events.jsonl.gz").read_bytes()
+    assert not (a / "events.jsonl").exists()
+
+
+def test_gzip_roundtrip_matches_plain(tmp_path):
+    from hmarket.metrics.load import load_run
+    from hmarket.run import run_simulation
+    plain = run_simulation(_small_cfg(), tmp_path / "p")
+    gz = run_simulation(_small_cfg(), tmp_path / "g", compress=True)
+    assert load_run(plain).events.equals(load_run(gz).events)
+    assert list(read_events(plain / "events.jsonl")) == list(read_events(gz / "events.jsonl.gz"))
+
+
+def test_events_path_errors(tmp_path):
+    from hmarket.events.writer import events_path
+    with pytest.raises(FileNotFoundError):
+        events_path(tmp_path)
+    (tmp_path / "events.jsonl").write_text("")
+    assert events_path(tmp_path) == tmp_path / "events.jsonl"
+    (tmp_path / "events.jsonl.gz").write_bytes(b"")
+    with pytest.raises(ValueError):
+        events_path(tmp_path)

@@ -1,7 +1,7 @@
 """Latin-hypercube sweeps with held-out tags; also the command line entry point.
 
     python -m hmarket.sweeps.run --base configs/base.yaml --sweep configs/sweeps/example.yaml \
-        --out results/<name> [--workers N] [--overwrite]
+        --out results/<name> [--workers N] [--overwrite] [--no-gzip]
 
 Sweep YAML fields:
 - `name`: sweep name for the `sweep` tag (default: the sweep file's stem).
@@ -17,7 +17,8 @@ Sweep YAML fields:
 Each config gets `tags = {sweep, point, heldout: "true"|"false"}` and seed `1000 * point + k`.
 `--out` receives one run directory per run, `sweep.yaml` and `index.csv` (point, seed, tags,
 run_dir relative to `--out`). Runs are deterministic per (config, seed), whatever the worker count.
-Existing run directories are an error unless `--overwrite`.
+Existing run directories are an error unless `--overwrite`. Logs are written as
+`events.jsonl.gz` unless `--no-gzip`.
 """
 from __future__ import annotations
 
@@ -120,19 +121,20 @@ def plan_sweep(base: SimConfig, sweep: dict) -> list[SimConfig]:
     return cfgs
 
 
-def _run_one(job: tuple[dict, str, bool]) -> str:
+def _run_one(job: tuple[dict, str, bool, bool]) -> str:
     """Pool worker (module level, so it pickles under spawn): run one config, return its dir."""
     from hmarket.run import run_simulation
-    cfg_dict, out, overwrite = job
-    return str(run_simulation(config_from_dict(cfg_dict), Path(out), overwrite=overwrite))
+    cfg_dict, out, overwrite, compress = job
+    return str(run_simulation(config_from_dict(cfg_dict), Path(out), overwrite=overwrite,
+                                    compress=compress))
 
 
 def run_configs(cfgs: list[SimConfig], out: Path, workers: int = 1,
-                overwrite: bool = False) -> list[Path]:
+                overwrite: bool = False, compress: bool = True) -> list[Path]:
     """Run every config into `out`; returns run directories in input order. Configs travel to
     workers as plain dicts and each run seeds only from its own config, so results do not depend
-    on `workers`. `overwrite` is passed to run_simulation."""
-    jobs = [(dump_config(c), str(out), overwrite) for c in cfgs]
+    on `workers`. `overwrite` and `compress` are passed to run_simulation."""
+    jobs = [(dump_config(c), str(out), overwrite, compress) for c in cfgs]
     if workers <= 1:
         return [Path(_run_one(j)) for j in jobs]
     with multiprocessing.get_context("spawn").Pool(workers) as pool:
@@ -159,13 +161,15 @@ def main(argv: list[str] | None = None) -> Path:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--overwrite", action="store_true", help="replace existing run directories")
+    ap.add_argument("--no-gzip", action="store_true", help="write plain events.jsonl")
     args = ap.parse_args(argv)
     sweep = yaml.safe_load(args.sweep.read_text()) or {}
     sweep.setdefault("name", args.sweep.stem)
     cfgs = plan_sweep(load_config(args.base), sweep)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "sweep.yaml").write_text(yaml.safe_dump(sweep, sort_keys=False))
-    index = write_index(cfgs, run_configs(cfgs, args.out, args.workers, args.overwrite), args.out)
+    index = write_index(cfgs, run_configs(cfgs, args.out, args.workers, args.overwrite,
+                                    not args.no_gzip), args.out)
     print(f"{len(cfgs)} runs; index: {index}")
     return index
 

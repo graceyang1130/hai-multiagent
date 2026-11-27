@@ -111,8 +111,8 @@ def test_sweep_cli_small(tmp_path):
         assert cfg.n_ticks == 24 and str(cfg.seed) == r["seed"]
         assert cfg.tags == {"sweep": "small", "point": r["point"], "heldout": r["heldout"]}
         # a pool worker's log is byte-identical to an in-process run of the same config
-        again = run_simulation(cfg, tmp_path / "again")
-        assert (again / "events.jsonl").read_bytes() == (run_dir / "events.jsonl").read_bytes()
+        again = run_simulation(cfg, tmp_path / "again", compress=True)
+        assert (again / "events.jsonl.gz").read_bytes() == (run_dir / "events.jsonl.gz").read_bytes()
 
 
 def test_calibration_configs():
@@ -149,3 +149,12 @@ def test_int_fields_get_int_draws():
 def test_sweep_rejects_n_ticks_range_factor():
     with pytest.raises(ValueError, match="n_ticks_range cannot be a sweep factor"):
         plan({"n_ticks_range": [[120, 240], [240, 360]]}, 2)
+
+
+def test_sweep_writes_gz_by_default(tmp_path):
+    from hmarket.sweeps.run import run_configs
+    cfg = load_config(BASE, {"n_ticks": 12, "buyers.n": 4, "sellers.n": 2, "seed": 1})
+    [rd] = run_configs([cfg], tmp_path / "gz")
+    assert (rd / "events.jsonl.gz").exists() and not (rd / "events.jsonl").exists()
+    [rd2] = run_configs([cfg], tmp_path / "plain", compress=False)
+    assert (rd2 / "events.jsonl").exists() and not (rd2 / "events.jsonl.gz").exists()

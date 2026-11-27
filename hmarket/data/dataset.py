@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from hmarket.events.writer import read_events
+from hmarket.events.writer import events_path, read_events
 from hmarket.sim.config import EconomyConfig, SimConfig
 from hmarket.sim.population import AgentSpec
 from hmarket.sim.types import (
@@ -56,7 +56,7 @@ def _load_run(run_dir: Path, roles: set[str] | None) -> tuple[list[dict], dict[s
     levers: dict[str, dict[str, float]] = {}  # in effect now (lever_change events applied)
     levers_at: dict[tuple[str, int], dict[str, float]] = {}
     last_tick = 0
-    for ev in read_events(run_dir / "events.jsonl"):
+    for ev in read_events(events_path(run_dir)):
         typ, tick = ev["type"], ev["tick"]
         last_tick = tick
         if typ == "run_start":

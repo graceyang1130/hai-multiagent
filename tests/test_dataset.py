@@ -180,3 +180,11 @@ def test_never_waking_agent_is_unattributed(tmp_path):
     assert df.attrs["unattributed_rewards"] == {"s0": 4.0}
     assert df["reward"].sum() + 4.0 == pytest.approx(sum(totals.values()))
     assert load_transitions([run], {"buyer"}).attrs["unattributed_rewards"] == {}
+
+
+def test_dataset_reads_gz(tmp_path):
+    plain = run_simulation(_cfg(1, False), tmp_path / "p")
+    gz = run_simulation(_cfg(1, False), tmp_path / "g", compress=True)
+    a, b = load_transitions([plain]), load_transitions([gz])
+    assert len(a) == len(b) > 0
+    assert np.allclose(a["reward"].to_numpy(), b["reward"].to_numpy())
