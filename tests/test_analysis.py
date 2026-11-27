@@ -2,6 +2,7 @@ import json
 import math
 
 import pandas as pd
+import pytest
 import yaml
 
 from hmarket.analysis.table import build_table, main, run_metrics, summarize
@@ -66,3 +67,45 @@ def test_build_table_and_summary(tmp_path):
     assert (summ.realized_surplus_ci_lo <= summ.realized_surplus_mean).all()
     assert (summ.realized_surplus_mean <= summ.realized_surplus_ci_hi).all()
     assert len(build_table(index)) == 4 and len(summarize(build_table(index), ["condition"])) == 2
+
+
+def test_sweep_table_has_factor_columns(tmp_path):
+    from hmarket.sweeps.run import main as sweep_main
+    base = tmp_path / "base.yaml"
+    base.write_text("n_ticks: 24\nbuyers: {n: 4}\nsellers: {n: 2, presets: [null, null]}\n")
+    sweep = tmp_path / "sw.yaml"
+    sweep.write_text(yaml.safe_dump({
+        "name": "mini", "n_points": 2, "seeds_per_point": 2, "sweep_seed": 0,
+        "factors": {"network.type": ["complete", "watts_strogatz"],
+                    "economy.cost_ratio": [0.3, 0.7],
+                    "sellers.levers.sabotage_rate": [0.0, 1.0]}}))
+    index = sweep_main(["--base", str(base), "--sweep", str(sweep), "--out", str(tmp_path / "o")])
+    df = build_table(index)
+    f_cols = ["f:network.type", "f:economy.cost_ratio", "f:sellers.levers.sabotage_rate"]
+    assert all(c in df for c in f_cols)
+    assert df["f:network.type"].isin(["complete", "watts_strogatz"]).all()
+    assert df["f:economy.cost_ratio"].between(0.3, 0.7).all()
+    assert df["f:sellers.levers.sabotage_rate"].between(0, 1).all()  # LeverDist .value
+    # same point -> same factor values
+    assert (df.groupby("point")["f:economy.cost_ratio"].nunique() == 1).all()
+    summ = summarize(df)
+    assert not [c for c in summ if c.startswith("f:")]
+    assert not [c for c in summ if c.startswith(("seed_", "point_"))]
+
+
+def test_summarize_ignores_numeric_tag_columns():
+    df = pd.DataFrame({"condition": ["a", "a", "b", "b"], "seed": [0, 1, 0, 1],
+                       "round": [1, 1, 2, 2], "realized_surplus": [1.0, 2.0, 3.0, 5.0]})
+    df.attrs["metrics"] = ["realized_surplus"]
+    s = summarize(df)
+    assert "realized_surplus_mean" in s and "round_mean" not in s
+
+
+def test_summarize_uses_t_interval():
+    from scipy import stats
+    df = pd.DataFrame({"condition": ["a"] * 3 + ["b"], "m": [1.0, 2.0, 4.0, 7.0]})
+    s = summarize(df).set_index("condition")
+    x = df["m"][:3]
+    half = stats.t.ppf(0.975, 2) * x.std(ddof=1) / math.sqrt(3)
+    assert s.loc["a", "m_ci_hi"] - s.loc["a", "m_mean"] == pytest.approx(half)
+    assert math.isnan(s.loc["b", "m_ci_lo"])

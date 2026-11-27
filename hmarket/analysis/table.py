@@ -1,7 +1,8 @@
 """Per-run metrics table and condition summaries from a sweep or study `index.csv`.
 
 `python -m hmarket.analysis.table --index PATH [--out DIR]` writes `metrics.csv` (one row per
-run: the index columns plus `run_metrics`) and `summary.csv` (mean and 95% CI per condition,
+run: the index columns, sweep factor columns `f:<path>` when `sweep.yaml` is next to the
+index, and `run_metrics`) and `summary.csv` (mean and t-based 95% CI per condition,
 or per point when there is no `condition` column).
 """
 from __future__ import annotations
@@ -13,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
+from scipy import stats
 
 from hmarket.metrics import deception, diffusion, market, trust
 from hmarket.metrics.load import RunData, load_run, mean
@@ -96,20 +99,51 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
     return out
 
 
+FACTOR_PREFIX = "f:"
+
+
+def _factor_value(cfg: dict, path: str):
+    """The value at dotted `path` of a run's config dict (`.value` of a fixed LeverDist)."""
+    v = cfg
+    for part in path.split("."):
+        v = v[part]
+    return v.get("value") if isinstance(v, dict) and "dist" in v else v
+
+
 def build_table(index_csv: Path) -> pd.DataFrame:
-    """The index columns plus `run_metrics` per row (`run_dir` is relative to the index)."""
+    """The index columns plus `run_metrics` per row (`run_dir` is relative to the index). When a
+    `sweep.yaml` sits next to the index, also one `f:<path>` column per sweep factor, read from
+    each run's `config.yaml`. `df.attrs["metrics"]` lists the metric columns."""
     index_csv = Path(index_csv)
     idx = pd.read_csv(index_csv)
     rows = [run_metrics(index_csv.parent / d) for d in idx["run_dir"]]
-    return pd.concat([idx, pd.DataFrame(rows, index=idx.index)], axis=1)
+    metrics = pd.DataFrame(rows, index=idx.index)
+    parts = [idx]
+    sweep_yaml = index_csv.parent / "sweep.yaml"
+    if sweep_yaml.exists():
+        factors = (yaml.safe_load(sweep_yaml.read_text()) or {}).get("factors") or {}
+        cfgs = [yaml.safe_load((index_csv.parent / d / "config.yaml").read_text())
+                for d in idx["run_dir"]]
+        parts.append(pd.DataFrame(
+            {f"{FACTOR_PREFIX}{p}": [_factor_value(c, p) for c in cfgs] for p in factors},
+            index=idx.index))
+    parts.append(metrics)
+    df = pd.concat(parts, axis=1)
+    df.attrs["metrics"] = list(metrics.columns)
+    return df
 
 
 def summarize(df: pd.DataFrame, by: list[str] | None = None) -> pd.DataFrame:
-    """Per group and numeric metric: `<m>_mean`, `<m>_ci_lo`, `<m>_ci_hi` (mean +- 1.96 sd/sqrt(n),
-    NaN when n < 2), plus `n`. `by` defaults to `condition` when present, else `point`."""
+    """Per group and numeric metric: `<m>_mean`, `<m>_ci_lo`, `<m>_ci_hi` (mean +- t(0.975, n-1)
+    sd/sqrt(n), NaN when n < 2), plus `n`. `by` defaults to `condition` when present, else
+    `point`. Metrics are `df.attrs["metrics"]` (set by `build_table`); otherwise the numeric
+    columns other than `by`, point, seed and `f:` factor columns."""
     by = by or (["condition"] if "condition" in df.columns else ["point"])
     skip = set(by) | {"point", "seed"}
-    metrics = [c for c in df.select_dtypes("number").columns if c not in skip]
+    metrics = df.attrs.get("metrics") or [
+        c for c in df.select_dtypes("number").columns
+        if c not in skip and not c.startswith(FACTOR_PREFIX)]
+    metrics = [c for c in metrics if c in df.columns and c not in skip]
     rows = []
     for key, g in df.groupby(by, sort=True):
         row = dict(zip(by, key if isinstance(key, tuple) else (key,)))
@@ -117,7 +151,8 @@ def summarize(df: pd.DataFrame, by: list[str] | None = None) -> pd.DataFrame:
         for m in metrics:
             x = g[m].dropna().to_numpy(dtype=float)
             mu = float(x.mean()) if len(x) else math.nan
-            half = 1.96 * x.std(ddof=1) / math.sqrt(len(x)) if len(x) > 1 else math.nan
+            half = (stats.t.ppf(0.975, len(x) - 1) * x.std(ddof=1) / math.sqrt(len(x))
+                    if len(x) > 1 else math.nan)
             row.update({f"{m}_mean": mu, f"{m}_ci_lo": mu - half, f"{m}_ci_hi": mu + half})
         rows.append(row)
     return pd.DataFrame(rows)
