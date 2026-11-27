@@ -215,6 +215,36 @@ def test_reputation_channels_help():
     assert share_on > share_off
 
 
+def market_stats(cfg: SimConfig) -> dict:
+    """Sell-through (purchases / restocked units), buyer surplus (sum of theta * value - price over
+    purchases) and top-2 share (purchases from s0 or s1 / all purchases)."""
+    log = MemWriter()
+    eng = Engine(cfg, writer=log)
+    eng.run()
+    purchases = log.of("purchase")
+    stocked = sum(len(e["units"]) for e in log.of("restock"))
+    surplus = sum(eng.specs[p["buyer"]].utility.theta * p["value"] - p["price"]
+                  for p in purchases)
+    return {"sell_through": len(purchases) / stocked, "surplus": surplus,
+            "top_share": sum(p["seller"] in ("s0", "s1") for p in purchases) / len(purchases)}
+
+
+@pytest.mark.slow
+def test_default_market_reputation_matters():
+    """Acceptance (spec §3): at the real defaults demand does not saturate supply, and the
+    reputation channels (ratings, gossip, complaints) raise buyer surplus and the top sellers'
+    share. Failure means the defaults need a team decision; do not retune here (spec §10.6)."""
+    off_cfg = {"channels.ratings_enabled": False, "channels.gossip_enabled": False,
+               "channels.complaints_enabled": False}
+    on = [market_stats(load_config(BASE, {"seed": s})) for s in SEEDS]
+    off = [market_stats(load_config(BASE, {"seed": s, **off_cfg})) for s in SEEDS]
+    m = {k: (np.mean([r[k] for r in on]), np.mean([r[k] for r in off])) for k in on[0]}
+    print("(on, off) means: " + ", ".join(f"{k} {a:.3f} / {b:.3f}" for k, (a, b) in m.items()))
+    assert m["sell_through"][0] < 0.95
+    assert m["surplus"][0] > m["surplus"][1]
+    assert m["top_share"][0] > m["top_share"][1]
+
+
 def price_premium(cfg: SimConfig) -> float:
     """Mean purchase price of the top-2 sellers by mean value minus that of the bottom-2."""
     log = MemWriter()

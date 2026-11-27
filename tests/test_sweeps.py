@@ -135,6 +135,25 @@ def test_calibration_configs():
             }
 
 
+def test_calibrate_rerun_needs_overwrite(tmp_path, monkeypatch):
+    from hmarket.sim.config import dump_config
+    from hmarket.sweeps import calibrate
+    monkeypatch.setattr(calibrate, "COST_RATIOS", (0.5,))
+    monkeypatch.setattr(calibrate, "MARKUPS", (0.5,))
+    monkeypatch.setattr(calibrate, "SEEDS", (0,))
+    monkeypatch.setattr(calibrate, "MILK_TICK", 12)
+    d = dump_config(load_config(BASE))
+    d["n_ticks"] = 24
+    base = tmp_path / "base.yaml"
+    base.write_text(yaml.safe_dump(d))
+    out = tmp_path / "cal"
+    first = calibrate.main(["--base", str(base), "--out", str(out)])
+    with pytest.raises(Exception):
+        calibrate.main(["--base", str(base), "--out", str(out)])
+    again = calibrate.main(["--base", str(base), "--out", str(out), "--overwrite"])
+    assert again == first and first.exists()
+
+
 def test_int_fields_get_int_draws():
     """M3: a continuous range on an int config field draws ints; counts must stay positive."""
     cfgs = plan({"economy.stock": [2, 10], "buyers.n": [4, 30]}, 10)

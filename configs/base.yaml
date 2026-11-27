@@ -1,7 +1,7 @@
 # Default simulation config; mirrors SimConfig() defaults.
 # Defaults changed 2026-11-27 (cost floor, stock 6 / restock 4, risk-neutral money, seller levers
-# Beta(1, 9) for facetious_prob/scale, gossip_rate, sabotage_rate). Calibration is pending (Task 4);
-# the 2026-11-26 calibration (cost_ratio 0.5, markup Beta(2, 2)) predates these. See CLAUDE.md.
+# Beta(1, 9) for facetious_prob/scale, gossip_rate, sabotage_rate). Recalibrated 2026-11-27: cost_ratio 0.5,
+# markup Beta(2, 2) kept (milk/honest profit ratio 0.97, sell-through ~0.90, buyer end cash ~3).
 seed: 0
 n_ticks: 360
 ticks_per_minute: 12

@@ -79,6 +79,13 @@ seller levers Beta(1, 9), stock 6, restock 4, money risk aversion 0, model qwen2
 - **R34.** `test_counter_*` setup wake now ends the minute (`new_minute=True` on the test wake),
   since the setup wake consumes the per-minute rival cap. A capped retaliation is dropped, not
   deferred. *Cost:* a seller that already sabotaged this minute does not also retaliate.
+- **R35.** Recalibration on the new defaults (60 runs, `results/calibration/summary.json`): the
+  point (cost_ratio 0.5, markup 0.5) has milk/honest profit ratio 0.972, inside [0.8, 1.25], so
+  `cost_ratio = 0.5` and markup Beta(2, 2) stay. All 12 grid points are in band (0.877-1.027);
+  sell-through 0.89-0.92, buyer end cash 2.6-4.0 of 100. *Cost:* buyers end nearly out of cash,
+  so spending is budget-bound; ratios below 1 mean milking slightly underperforms honesty.
+  Acceptance test `test_default_market_reputation_matters` (seeds 0-4, on vs off): sell-through
+  0.895 / 0.890, buyer surplus 667.2 / 498.2, top-2 share 0.396 / 0.366; passed first run.
 
 ## Process
 - **R5.** Commit trailers name the model that wrote each commit.
@@ -94,7 +101,6 @@ These are listed in CLAUDE.md under "Decisions needed before experiments":
 - installing and pinning the Qwen model.
 
 ## Parked minor issues (final review)
-- `sweeps.calibrate` has no `--overwrite` flag. Use a fresh `--out` to rerun.
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.
 - The RL own-q̂ feature isn't clamped under η > 0. This only affects scaling.
 - LLM message values aren't clipped while their truth is clamped. This is intentional, since the

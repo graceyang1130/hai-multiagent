@@ -162,8 +162,8 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   LLM client/agent wrapper, PettingZoo env, transition dataset (obs, encoded actions, action
   probabilities), LHS sweeps with held-out tags, calibration. Usage in `README.md`.
   - **Calibrated defaults:** `economy.cost_ratio = 0.5`, markup Beta(2, 2); build_then_milk /
-    honest profit ratio 1.09 (all grid points 0.98-1.19). Results: `results/calibration/summary.json`
-    (computed before the fix wave; rerun `python -m hmarket.sweeps.calibrate` before relying on it).
+    honest profit ratio 0.97 (all grid points 0.88-1.03), sell-through ~0.90, buyer end cash ~3 of
+    100. Results: `results/calibration/summary.json` (recomputed 2026-11-27 on the new defaults).
   - Known issues: demand saturation (above); full-information efficiency 0.743 vs the MILP bound
     (design aim 0.85; the bound assumes unit-level knowledge, so also report
     `efficiency_vs_full_info`); the placebo validation test has a thin margin.

@@ -1,7 +1,7 @@
 """Calibrate cost ratio and markup so honest and build-then-milk sellers earn comparable profits.
 
     python -m hmarket.sweeps.calibrate --out results/calibration [--base configs/base.yaml]
-        [--workers N]
+        [--workers N] [--overwrite]
 
 Grid: `economy.cost_ratio` in COST_RATIOS x the honest/milk markup in MARKUPS, 5 seeds each.
 Sellers: 2 `honest` and 2 `build_then_milk`, all with the same value distribution (so profits
@@ -108,11 +108,14 @@ def main(argv: list[str] | None = None) -> Path:
     ap.add_argument("--base", type=Path, default=_ROOT / "configs" / "base.yaml")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--overwrite", action="store_true",
+                    help="replace run directories that already exist in --out/runs")
     args = ap.parse_args(argv)
     base = load_config(args.base)
     grid = grid_configs(base)
     cfgs = [c for _, _, cs in grid for c in cs]
-    run_dirs = run_configs(cfgs, args.out / "runs", args.workers)
+    run_dirs = run_configs(cfgs, args.out / "runs", args.workers,
+                           overwrite=args.overwrite)
     points, i = [], 0
     for cost, markup, cs in grid:
         points.append(summarize(cost, markup, run_dirs[i:i + len(cs)]))
