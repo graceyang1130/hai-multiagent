@@ -362,3 +362,28 @@ def test_external_agents_get_observations():
         res = eng.end_tick(dec)
     assert n_obs == 360 and res.done
     assert any(m.sender == "b00" for o in store[nb].seen for m in o.inbox)
+
+
+def test_engine_uses_realized_length(tmp_path):
+    from hmarket.sim.config import run_length
+    cfg = awake_cfg(n_ticks=48, n_ticks_range=(24, 48), end_warning_minutes=1, seed=3)
+    n = run_length(cfg)
+    make, store = scripted_factory()
+    eng, _, events = run_logged(cfg, tmp_path / "e.jsonl", make)
+    assert eng.n_ticks == n and eng.tick == n
+    assert events[0]["n_ticks"] == n
+    assert [e["tick"] for e in events if e["type"] == "end_warning"] == [n - 12]
+    assert len(store["b00"].seen) == n
+
+
+def test_null_range_log_unchanged(tmp_path):
+    cfg_none = SimConfig(n_ticks=24, n_ticks_range=None)
+    _, _, ev = run_logged(cfg_none, tmp_path / "a.jsonl")
+    assert ev[0]["n_ticks"] == 24
+    # the realized-length draw uses its own seed stream: a range with lo == hi == n_ticks
+    # gives a log identical to the null range apart from the config echo
+    cfg_fixed = SimConfig(n_ticks=24, n_ticks_range=(24, 24))
+    _, _, ev2 = run_logged(cfg_fixed, tmp_path / "b.jsonl")
+    strip = lambda evs: [{k: v for k, v in e.items() if k not in ("config", "config_hash")}
+                         for e in evs]
+    assert strip(ev) == strip(ev2)

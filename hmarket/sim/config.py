@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
 
@@ -165,6 +166,7 @@ class LLMConfig:
 class SimConfig:
     seed: int = 0
     n_ticks: int = 360
+    n_ticks_range: tuple[int, int] | None = None
     ticks_per_minute: int = 12
     end_warning_minutes: int | None = None
     eps_lie: float = 1.0
@@ -180,17 +182,41 @@ class SimConfig:
     def __post_init__(self) -> None:
         if self.n_ticks % self.ticks_per_minute != 0:
             raise ValueError("n_ticks must be a multiple of ticks_per_minute")
+        shortest = self.n_ticks
+        if self.n_ticks_range is not None:
+            lo, hi = (int(x) for x in self.n_ticks_range)
+            self.n_ticks_range = (lo, hi)
+            if lo <= 0 or lo > hi:
+                raise ValueError(f"n_ticks_range must satisfy 0 < lo <= hi, got {(lo, hi)}")
+            if lo % self.ticks_per_minute != 0:
+                raise ValueError("n_ticks_range lower bound must be a multiple of ticks_per_minute")
+            shortest = lo
         for sch in self.schedules:
-            if sch.at_tick is not None and not 0 <= sch.at_tick < self.n_ticks:
-                raise ValueError(f"schedule at_tick must be in [0, {self.n_ticks}), "
+            if sch.at_tick is not None and not 0 <= sch.at_tick < shortest:
+                raise ValueError(f"schedule at_tick must be in [0, {shortest}), "
                                  f"got {sch.at_tick}")
         if self.end_warning_minutes is not None:
-            minutes = self.n_ticks // self.ticks_per_minute
+            minutes = shortest // self.ticks_per_minute
             if not 0 < self.end_warning_minutes < minutes:
                 raise ValueError(
                     f"end_warning_minutes must be in (0, {minutes}), "
                     f"got {self.end_warning_minutes}"
                 )
+
+
+# Spawn key of the run-length draw; separate from the engine's pinned stream spawn.
+RUN_LENGTH_KEY = 7919
+
+
+def run_length(cfg: SimConfig) -> int:
+    """Realized run length in ticks: n_ticks, or a per-seed draw (whole minutes, uniform) from
+    n_ticks_range."""
+    if cfg.n_ticks_range is None:
+        return cfg.n_ticks
+    tpm = cfg.ticks_per_minute
+    lo, hi = cfg.n_ticks_range
+    rng = np.random.default_rng(np.random.SeedSequence([cfg.seed, RUN_LENGTH_KEY]))
+    return int(rng.integers(lo // tpm, hi // tpm + 1)) * tpm
 
 
 def dump_config(cfg: SimConfig) -> dict:

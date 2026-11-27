@@ -93,6 +93,8 @@ def plan_sweep(base: SimConfig, sweep: dict) -> list[SimConfig]:
     """One config per (point, seed), point-major. A continuous range on a field whose base value
     is an int (e.g. economy.stock) draws rounded ints."""
     factors: dict[str, list] = dict(sweep.get("factors") or {})
+    if "n_ticks_range" in factors:
+        raise ValueError("n_ticks_range cannot be a sweep factor; set it in the base config")
     n_points = int(sweep["n_points"])
     heldout = list(sweep.get("heldout") or [])
     name = str(sweep.get("name", "sweep"))

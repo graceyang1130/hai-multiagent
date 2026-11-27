@@ -144,3 +144,8 @@ def test_int_fields_get_int_draws():
     assert all(type(c.buyers.n) is int for c in cfgs)
     with pytest.raises(ValueError):
         plan({"buyers.n": [-5, 0.4]}, 4)
+
+
+def test_sweep_rejects_n_ticks_range_factor():
+    with pytest.raises(ValueError, match="n_ticks_range cannot be a sweep factor"):
+        plan({"n_ticks_range": [[120, 240], [240, 360]]}, 2)

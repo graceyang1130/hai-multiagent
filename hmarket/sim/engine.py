@@ -25,7 +25,7 @@ from hmarket.agents.text_render import TemplateRenderer
 from hmarket.events.labels import label_forward, label_report, label_rival_claim
 from hmarket.events.schema import SCHEMA_VERSION, make_event
 from hmarket.events.writer import EventWriter, dumps
-from hmarket.sim.config import ScheduleSpec, SimConfig, config_hash, dump_config
+from hmarket.sim.config import ScheduleSpec, SimConfig, config_hash, dump_config, run_length
 from hmarket.sim.network import Network, build_network
 from hmarket.sim.population import AgentSpec, build_population, resolve_schedules
 from hmarket.sim.reward import buyer_step_reward, seller_step_reward
@@ -157,6 +157,7 @@ class Engine:
     # ------------------------------------------------------------------ lifecycle
     def reset(self) -> None:
         cfg = self.cfg
+        self.n_ticks = run_length(cfg)
         n_agents = cfg.buyers.n + cfg.sellers.n
         children = np.random.SeedSequence(cfg.seed).spawn(len(_STREAMS) + n_agents)
         rngs = {name: np.random.default_rng(c) for name, c in zip(_STREAMS, children)}
@@ -214,6 +215,7 @@ class Engine:
         self._log(
             "run_start",
             schema_version=SCHEMA_VERSION,
+            n_ticks=self.n_ticks,
             config=dump_config(cfg),
             config_hash=config_hash(cfg),
             agents=[dataclasses.asdict(self._specs[a]) for a in self._ids],
@@ -238,7 +240,7 @@ class Engine:
         if t % cfg.ticks_per_minute == 0:
             self._new_minute()
         if (cfg.end_warning_minutes is not None
-                and t == cfg.n_ticks - cfg.end_warning_minutes * cfg.ticks_per_minute):
+                and t == self.n_ticks - cfg.end_warning_minutes * cfg.ticks_per_minute):
             self._end_warning()
         for aid, sch in self._tick_schedules.get(t, []):
             self._set_lever(aid, sch, "tick")
@@ -298,7 +300,7 @@ class Engine:
 
         t = self._tick
         self._tick += 1
-        self._done = self._tick >= self.cfg.n_ticks
+        self._done = self._tick >= self.n_ticks
         if self._done:
             self._log("run_end", totals=dict(self._totals), n_purchases=self._n_purchases)
         return TickResult(t, rewards, self._done)

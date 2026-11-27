@@ -68,7 +68,7 @@ def run_stats(run_dir: Path) -> dict:
     by_preset = {name: [profit[s] for s in run.sellers if run.agents[s]["preset"] == name]
                  for name in ("honest", "build_then_milk")}
     stocked = sum(len(e["units"]) for e in run.of("restock"))
-    eco, minutes = run.config["economy"], run.config["n_ticks"] // run.ticks_per_minute
+    eco, minutes = run.config["economy"], run.n_ticks // run.ticks_per_minute
     start = eco["endowment"] + eco["income_per_minute"] * minutes
     spent = {b: 0.0 for b in run.buyers}
     for p in purchases:

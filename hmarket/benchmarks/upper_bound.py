@@ -101,7 +101,7 @@ def from_run(run: RunData, info: dict | None = None) -> float:
     """
     units = [(u["value"], u["cost"]) for e in run.of("restock") for u in e["units"]]
     eco = run.config.get("economy", {})
-    minutes = math.ceil(run.config.get("n_ticks", 360) / run.ticks_per_minute)
+    minutes = math.ceil(run.n_ticks / run.ticks_per_minute)
     cash = eco.get("endowment", 100.0) + eco.get("income_per_minute", 0.0) * minutes
     buyers = [(run.theta(b), cash) for b in run.buyers]
     return welfare_upper_bound(units, buyers, cap=minutes, info=info)

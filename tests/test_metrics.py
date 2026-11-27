@@ -191,3 +191,12 @@ def test_efficiency_vs_full_info(mini, tmp_path):
     (tmp_path / "events.jsonl").write_text("")
     assert efficiency_vs_full_info(mini, load_run(tmp_path)) != efficiency_vs_full_info(mini, mini)
     assert math.isnan(efficiency_vs_full_info(mini, load_run(tmp_path)))
+
+
+def test_rundata_n_ticks(mini):
+    assert mini.n_ticks == mini.config["n_ticks"]
+    mini.by_type["run_start"][0]["n_ticks"] = 48
+    try:
+        assert mini.n_ticks == 48
+    finally:
+        del mini.by_type["run_start"][0]["n_ticks"]

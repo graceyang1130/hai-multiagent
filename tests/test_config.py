@@ -118,3 +118,35 @@ def test_default_lever_dicts_not_shared():
     a, b = SimConfig(), SimConfig()
     a.sellers.levers["gossip_rate"] = LeverDist("fixed", value=1.0)
     assert b.sellers.levers["gossip_rate"] == LeverDist("beta", 1.0, 9.0)
+
+
+def test_run_length_none_is_n_ticks():
+    from hmarket.sim.config import run_length
+    assert run_length(SimConfig(n_ticks=120)) == 120
+
+
+def test_run_length_deterministic_and_in_range():
+    from hmarket.sim.config import run_length
+    vals = [run_length(SimConfig(seed=s, n_ticks_range=[300, 420])) for s in range(50)]
+    assert all(300 <= v <= 420 and v % 12 == 0 for v in vals)
+    assert vals == [run_length(SimConfig(seed=s, n_ticks_range=(300, 420))) for s in range(50)]
+    assert len(set(vals)) > 1
+
+
+def test_range_validation():
+    from hmarket.sim.config import ScheduleSpec
+    for kw in (
+        {"n_ticks_range": (301, 420)},
+        {"n_ticks_range": (420, 300)},
+        {"n_ticks_range": (0, 120)},
+        {"n_ticks_range": (-12, 120)},
+        {"n_ticks_range": (120, 240),
+         "schedules": [ScheduleSpec("preset:honest", "gossip_rate", 0.5, at_tick=120)]},
+        {"n_ticks_range": (120, 240), "end_warning_minutes": 10},
+    ):
+        with pytest.raises(ValueError):
+            SimConfig(**kw)
+    cfg = SimConfig(n_ticks_range=[120, 240])
+    assert cfg.n_ticks_range == (120, 240)
+    assert dump_config(cfg)["n_ticks_range"] == [120, 240]
+    assert config_hash(cfg) != config_hash(SimConfig())

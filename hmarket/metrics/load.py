@@ -34,6 +34,14 @@ class RunData:
         return int(self.config.get("ticks_per_minute", 12))
 
     @property
+    def n_ticks(self) -> int:
+        """Realized run length: from run_start, else the config's n_ticks."""
+        start = self.of("run_start")
+        if start and "n_ticks" in start[0]:
+            return int(start[0]["n_ticks"])
+        return int(self.config.get("n_ticks", 360))
+
+    @property
     def buyers(self) -> list[str]:
         return sorted(a for a, s in self.agents.items() if s["role"] == "buyer")
 
