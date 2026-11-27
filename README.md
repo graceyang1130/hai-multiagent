@@ -10,9 +10,13 @@ and outcomes? Goals and sources are in [`CLAUDE.md`](CLAUDE.md) and the proposal
 **levers**, every message and trade goes into a labeled event log, and the same engine can run
 rule-based, RL or LLM agents.
 
-## Where we are (2026-11-26)
+## Where we are (2026-11-27)
 
-**Built, reviewed and tested** (298 tests pass, 1 live-LLM test skipped). All work lives on
+**Experiment-ready.** The decisions that blocked experiments are settled (see
+[`docs/decisions.md`](docs/decisions.md)), and the learned-agent pipeline (BC, then PPO, then paired
+evaluation against lever agents) works end to end.
+
+**Built, reviewed and tested** (352 tests pass; the 2 live-LLM tests pass with `HMARKET_LLM_LIVE=1`). All work lives on
 branch `grace`. The latest commits are local only and haven't been pushed.
 
 - **Engine:**
@@ -40,11 +44,23 @@ branch `grace`. The latest commits are local only and haven't been pushed.
   - a calibration grid that sets the defaults so honest and deceptive sellers earn comparable
     profits (ratio 1.09).
 
-**Not done yet:**
-- no study experiments have been run;
-- no learned agent has been trained;
-- no Qwen model is installed;
-- five design decisions are open (see [Plan](#plan-to-dec-11)).
+- **Studies and analysis:** `sweeps/study.py` runs named conditions x seeds (ablation ladder,
+  small LLM market); `analysis/table.py` turns an index into `metrics.csv` and `summary.csv`.
+- **Training:** `train/bc.py`, `train/ppo.py`, `train/evaluate.py` for one learned buyer or seller.
+
+**Smoke run (2 seeds, `results/smoke/`):** buyer_surplus by rung r1..r6 = 707, 672, 706, 1034,
+721, 729. BC val_acc 0.880. PPO for 20 000 steps took 100 s, but the learned buyer earned 0 on
+eval seeds 100-104 against 7.6-54.9 for the lever buyer (mean_diff -33.3, 95% CI [-49.7, -17.1]),
+so it needs more steps or a review before any learned-agent claim.
+
+**Notes for the team:**
+- Rumors die at the first hop about half the time (unseen-sender trust prior 0.5), so diffusion
+  studies should seed several rumors per run.
+- At the new defaults buyers end with ~3 of 100 cash (budget-bound), and sell-through barely
+  changes with reputation (0.895 vs 0.890) while buyer surplus and top-seller share do respond.
+
+**Not done yet:** the full study runs (10 seeds), a trained learned agent worth comparing, and
+the LLM study at scale.
 
 ## How a run works
 
@@ -74,7 +90,7 @@ branch `grace`. The latest commits are local only and haven't been pushed.
   - Messages spread over the network with latency.
   - Lying has a cost, and levers set how often agents gossip, forward, lie or sabotage.
 - **Logs:**
-  - Everything is logged to `events.jsonl` with labels.
+  - Everything is logged to `events.jsonl[.gz]` with labels.
   - Metrics and the training dataset are computed from the log afterwards.
 
 The full design (with the literature behind each choice) is in
@@ -86,7 +102,7 @@ The full design (with the literature behind each choice) is in
 |---|---|
 | Understand the goals and conventions | `CLAUDE.md` (read first), proposal PDF, syllabus PDF |
 | See why the simulator works this way | the design spec (above), `docs/lit-notes.md`, `lit/` |
-| See decisions made during the build | `docs/decisions.md` (R1–R30 and parked issues) |
+| See decisions made during the build | `docs/decisions.md` (R1–R36 and parked issues) |
 | Change market parameters | `configs/base.yaml` (defaults), `hmarket/sim/config.py` (schema) |
 | Use or add agent personalities | `configs/presets.yaml` (honest, build_then_milk, saboteur, shader, skeptic, …) |
 | See what each lever does and its range | `hmarket/sim/population.py`, spec §5.3 |
@@ -100,14 +116,18 @@ The full design (with the literature behind each choice) is in
 | Plug in an RL policy | `hmarket/wrappers/rl_env.py` |
 | Plug in an LLM | `hmarket/wrappers/llm_agent.py`, `hmarket/llm/`, `docs/llm-setup.md` |
 | Build training data | `hmarket/data/dataset.py` |
-| Run many configs | `hmarket/sweeps/run.py`, `configs/sweeps/example.yaml` |
+| Run many configs | `hmarket/sweeps/run.py`, `configs/sweeps/` |
+| Run a study (conditions x seeds) | `hmarket/sweeps/study.py`, `configs/studies/` |
+| Tabulate results | `hmarket/analysis/table.py` |
+| Train or evaluate a learned agent | `hmarket/train/`, `configs/train/` |
 | Check the tests | `tests/` (`-m slow` validation scenarios, `-m llm` live LLM) |
 
 ## Usage
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest                 # full suite; live LLM tests are skipped
+.venv/bin/pytest                 # full suite (~3 min); live LLM tests are skipped
+HMARKET_LLM_LIVE=1 .venv/bin/pytest -m llm -q   # live LLM tests (needs `ollama serve`)
 .venv/bin/pytest -m "not slow"   # skip the slow validation scenarios
 ```
 
@@ -123,7 +143,7 @@ python -m hmarket.run --config configs/base.yaml --seed 0 --out results/demo \
   - `config.yaml`;
   - `presets_resolved.yaml`;
   - `seed.txt`;
-  - `events.jsonl`;
+  - `events.jsonl` (`events.jsonl.gz` with `--gzip`);
   - `summary.json`.
 - **Hash:** it also covers `configs/presets.yaml`.
 - **Re-runs:** an existing run directory is an error unless you pass `--overwrite`.
@@ -150,13 +170,46 @@ To recalibrate the defaults, run this. Use a fresh `--out`, because there's no `
 python -m hmarket.sweeps.calibrate --out results/calibration2 --workers 4
 ```
 
+### Studies and analysis
+
+```bash
+python -m hmarket.sweeps.study --base configs/base.yaml --study configs/studies/ablation.yaml \
+    --out results/ablation --workers 6          # add --overwrite to redo, --no-gzip for plain logs
+python -m hmarket.analysis.table --index results/ablation/index.csv   # -> metrics.csv, summary.csv
+```
+
+- **Study YAML:** a `seeds` list and named `conditions` of config overrides. `ablation` has six
+  rungs (r1 no communication ... r6 adaptation); `llm_small` needs Ollama.
+- **Sweeps** for the three focus areas: `configs/sweeps/{diffusion,facetious,adversarial}.yaml`.
+- **Gzip:** sweeps and studies write `events.jsonl.gz` by default. `hmarket.run --gzip` does it
+  for a single run. Loaders read either form.
+- **Output:** `summary.csv` has one row per condition with means and bootstrap 95% CIs.
+
+### Training a learned agent
+
+```bash
+python -m hmarket.train.bc --runs results/ablation/index.csv --role buyer \
+    --config configs/train/buyer.yaml --out results/train/bc
+python -m hmarket.train.ppo --config configs/train/buyer.yaml --agent b00 --steps 20000 \
+    --init results/train/bc/model.zip --out results/train/ppo
+python -m hmarket.train.evaluate --model results/train/ppo/model.zip --agent b00 \
+    --config configs/train/buyer.yaml --seeds 100..104 --out results/train/eval
+```
+
+- **Needs** the `train` extra: `.venv/bin/pip install -e '.[train]'`.
+- **BC** clones lever-agent actions from logs (prints `val_acc`). **PPO** trains one agent among
+  lever agents, optionally from the BC init. **Evaluate** pairs the learned agent with a lever
+  agent on the same seeds and writes `eval.csv` and `eval_summary.json` (`mean_diff`, `ci95`).
+- `configs/train/*.yaml` draw the run length per seed (`n_ticks_range`).
+
 ### LLM agents
 
 - **Setup:** see [`docs/llm-setup.md`](docs/llm-setup.md) (Ollama on a laptop, vLLM on Oscar,
   and `python -m hmarket.llm.ping`).
 - **Enable:** set `buyers.kind: llm` / `sellers.kind: llm`, or list ids in `buyers.llm_ids` /
   `sellers.llm_ids`.
-- **Change model:** set `llm.model` and `llm.base_url`.
+- **Change model:** set `llm.model` and `llm.base_url`. Default is `qwen2.5:3b-instruct`
+  (installed locally); use 7B on Oscar.
 
 ### RL environment
 
@@ -207,26 +260,15 @@ generalization.
 The dates are a proposal for the team to adjust. The presentation is on Dec 8 or 10, and the
 4-page AAAI paper is due **Fri Dec 11**.
 
-1. **Settle the open decisions (by ~Nov 29).** Each one changes experiment results, so we settle
-   them before running sweeps. Details are in `CLAUDE.md` under "Decisions needed before
-   experiments".
-   - *Supply/demand:* defaults sell 96–98% of stock, so reputation barely shifts trade share.
-     Options: give buyers more cash or income, or have sellers stock less.
-   - *Seller message flood:* about 87% of a buyer's inbox is seller ads and sabotage claims.
-     Options: lower the default rates or cap them.
-   - *Money valuation:* buyers choose as if money is linear, but rewards use CARA. Pick one rule
-     and use it for both.
-   - *Run length:* the run length is fixed at 360 ticks, so learned agents could learn when the
-     run ends. Decide whether to randomize it.
-   - *Qwen:* install a model and pin its tag.
-2. **Re-verify (~Nov 30).**
-   - Rerun calibration and the validation suite on the new defaults.
-3. **Baseline and ablations with lever agents (Milestone 4, ~Dec 1–3).**
+1. **Settle the open decisions (done 2026-11-27).** Supply/demand, message rates, money
+   valuation, run length and the Qwen model are settled (`CLAUDE.md`).
+2. **Re-verify (done).** Calibration and the validation suite were rerun on the new defaults.
+3. **Baseline and ablations with lever agents (Milestone 4, ~Dec 1–3; runner ready, smoke done).**
    - Start with no communication.
    - Add channels one at a time: own history, then ratings and gossip, then misleading
      reports, sabotage and seller adaptation.
    - Then run the focus-area sweeps (network type × gossip/sabotage levers).
-4. **Learned agents (Milestone 3, ~Dec 1–5, in parallel).**
+4. **Learned agents (Milestone 3, ~Dec 1–5, in parallel; pipeline works, needs real training).**
    - LLM agents (Qwen) on a small population.
    - RL or imitation agents trained on the sweep dataset, evaluated on held-out conditions.
    - Choose compute (laptop, CS cluster or Oscar).

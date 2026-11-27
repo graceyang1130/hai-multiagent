@@ -52,12 +52,12 @@ Record each decision here (or in `docs/decisions.md` once there are several), wi
       (structured messages, fixed-size obs/actions) and prompted LLM agents via
       `hmarket.wrappers.llm_agent` (free-text messages), on the same engine, log and metrics, so
       the study can compare them. Which to train first is an experiment choice.
-- [ ] Market parameters balanced so honest and deceptive strategies compete: cost ratio and markup
-      calibrated (Status); supply/demand balance still pending (see below).
+- [x] Market parameters balanced so honest and deceptive strategies compete: cost ratio 0.5, markup
+      Beta(2, 2), stock 6 / restock 4; milk/honest profit ratio 0.97, all 12 grid points in band.
 - [x] Messages carry information: every message has structured `fields` plus text; ground-truth
       labels (is_lie, is_lie_mean, is_sabotage, is_fabricated, is_distortion) come from fields,
-      and lever buyers score each source's reports against their own purchases. Whether they
-      stay informative at default seller message rates is a decision below.
+      and lever buyers score each source's reports against their own purchases. Seller ads and
+      rival claims are capped per minute so buyer gossip is not drowned (settled below).
 - [x] Operational definitions and metrics for trust, deception, diffusion and efficiency:
       `hmarket/metrics/` (lie/fabrication/sabotage rates, trust calibration and reliance,
       rumor reach/t50/depth, efficiency vs the MILP bound and vs a full-information run). Collusion
@@ -66,16 +66,16 @@ Record each decision here (or in `docs/decisions.md` once there are several), wi
 
 ### Decisions needed before experiments
 
-- **Supply/demand balance.** Defaults saturate demand (sell-through 0.96-0.98, buyers end with
-  ~11-18 of 100 cash), so trade share barely responds to reputation. Choose more buyer cash or
-  income, or less supply.
-- **Seller ad/sabotage message rates.** At defaults ~87% of a buyer's inbox is seller messages
-  (ads, rival claims), drowning buyer gossip. Choose lower default rates or a cap.
-- **Money valuation consistency.** Lever buyers price linearly (WTP vs price), but buyer reward
-  values money with CARA a = 0.01 (an extra unit is worth 0.37 at 100 cash). Align one to the other.
-- **Run length.** n_ticks is fixed (360), so learned agents can learn the hidden end. Decide
-  whether to randomize it per run.
-- **Qwen model.** Install and pin a model tag (`docs/llm-setup.md`); none is installed yet.
+All settled 2026-11-27 (design: `docs/superpowers/specs/2026-11-27-experiment-readiness-design.md`):
+
+- [x] **Supply/demand balance.** Stock 6, restock 4; sell-through ~0.89-0.92, buyers end with ~3
+  of 100 cash (budget-bound).
+- [x] **Seller ad/sabotage message rates.** Capped at one ad and one rival claim per seller per
+  minute; seller levers Beta(1, 9).
+- [x] **Money valuation consistency.** Linear money (`money_risk_aversion = 0`) for choice and reward.
+- [x] **Run length.** `n_ticks_range` draws the length per seed; used in `configs/train/*.yaml`
+  (base default stays 360).
+- [x] **Qwen model.** `qwen2.5:3b-instruct` installed locally and pinned as the default; 7B on Oscar.
 
 ## Milestones
 
@@ -127,9 +127,11 @@ CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
 docs/llm-setup.md         Qwen via Ollama (laptop) / vLLM (GPU), model pinning, ping check
-docs/decisions.md         build rulings (R1–R30) + parked issues: what was decided, cost if wrong
+docs/decisions.md         build rulings (R1–R36) + parked issues: what was decided, cost if wrong
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
 docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
+docs/superpowers/specs/2026-11-27-experiment-readiness-design.md   experiment-readiness design (settled decisions, studies, training)
+docs/superpowers/plans/2026-11-27-experiment-readiness.md   experiment-readiness plan (Tasks 1-11, done)
 hmarket/                  the simulator package
   run.py                  run one config: python -m hmarket.run --config ... --out ...
   sim/                    config, engine (clock/wakes/delivery/schedules), world, network,
@@ -141,11 +143,18 @@ hmarket/                  the simulator package
   llm/                    OpenAI-compatible client (cache, retries, usage), ping
   wrappers/               rl_env.py (PettingZoo ParallelEnv), llm_agent.py
   data/dataset.py         transitions from event logs; train/heldout split by tag
-  sweeps/                 run.py (LHS sweeps, held-out tags, index.csv), calibrate.py
+  sweeps/                 run.py (LHS sweeps, held-out tags, index.csv), calibrate.py,
+                          study.py (named conditions x seeds, gz logs)
+  analysis/               table.py: index.csv -> metrics.csv + summary.csv (means, CIs)
+  train/                  bc.py (behavior cloning), ppo.py (one learned agent), evaluate.py
+                          (paired lever-vs-learned, eval.csv + eval_summary.json)
 configs/base.yaml         default config (mirrors SimConfig(); calibrated defaults)
 configs/presets.yaml      seller/buyer presets (honest, build_then_milk, saboteur, ...)
 configs/benchmarks/       full_info, zero_intelligence, solo_bandit
-configs/sweeps/example.yaml   example LHS sweep (barabasi_albert held out)
+configs/sweeps/          example, diffusion, facetious, adversarial (LHS sweeps)
+configs/studies/         ablation (6 rungs), llm_small (run with study.py)
+configs/experiments/     llm_small.yaml (base config for the LLM study)
+configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
@@ -168,7 +177,17 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
     (design aim 0.85; the bound assumes unit-level knowledge, so also report
     `efficiency_vs_full_info`); the placebo validation test has a thin margin.
   - The fix wave changed run outputs: config hashes (now cover `configs/presets.yaml`), RL
-    `obs_dim` (481 -> 609 at defaults), LLM cache keys, and event labels/rumor ids. Old run
+    `obs_dim` (481 -> 609, then 618 at the 2026-11-27 defaults), LLM cache keys, and event labels/rumor ids. Old run
     directories and caches are not comparable.
-  - **Next step:** settle "Decisions needed before experiments", then run the study sweeps
-    (proposed timeline in `README.md` → "Plan to Dec 11").
+  - **Next step:** run the study sweeps (proposed timeline in `README.md` -> "Plan to Dec 11").
+- 2026-11-27: **Experiment-ready** (plan `docs/superpowers/plans/2026-11-27-experiment-readiness.md`,
+  Tasks 1-11). Decisions above settled; study runner, analysis table, gzip logs, BC/PPO/evaluate
+  pipeline and live LLM tests added. 352 tests pass, 2 live-LLM tests pass with
+  `HMARKET_LLM_LIVE=1`. Smoke (`results/smoke/`, 2 seeds): ablation buyer_surplus mean by rung
+  r1 707, r2 672, r3 706, r4 1034, r5 721, r6 729; BC val_acc 0.880; PPO 20k steps (100 s) works
+  but the policy earned 0 reward on eval seeds 100-104 (lever 7.6-54.9; mean_diff -33.3, CI
+  [-49.7, -17.1]), so training needs more steps or a review before any learned-agent claim.
+  - **Notes for the team:** rumors die at the first hop about half the time (unseen-sender trust
+    prior 0.5), so diffusion studies should seed several rumors per run. At the new defaults
+    buyers end with ~3 of 100 cash (budget-bound) and sell-through barely changes with reputation
+    (0.895 vs 0.890) while buyer surplus and top-seller share do respond.

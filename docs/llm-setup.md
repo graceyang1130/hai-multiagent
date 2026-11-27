@@ -43,7 +43,7 @@ model's cache entries.
 ```bash
 python -m hmarket.llm.ping                       # uses the default LLMConfig
 python -m hmarket.llm.ping --config configs/base.yaml
-HMARKET_LLM_LIVE=1 pytest -m llm                 # live test, skipped by default
+HMARKET_LLM_LIVE=1 .venv/bin/pytest -m llm -q    # live smoke (2 tests, needs `ollama serve`); skipped by default
 ```
 
 The ping sends one short chat and prints the model, the reply and the token counts. Exit code 0
@@ -54,4 +54,4 @@ means success.
 At setup, pick the current Qwen instruct release that fits the available hardware and record
 the exact tag in `configs/base.yaml` (`llm.model`) and in `CLAUDE.md`, so every run uses the same
 model. If you choose something newer than `qwen2.5:3b-instruct`, update that default too.
-(`CLAUDE.md` is updated by the project owner, not by task code.)
+

@@ -92,13 +92,23 @@ seller levers Beta(1, 9), stock 6, restock 4, money risk aversion 0, model qwen2
 - **Task 17.** The first commit has no record of a failing test run. This is parked, since it
   can't be fixed after the fact.
 
-## Deliberately not fixed: team decisions (R30)
-These are listed in CLAUDE.md under "Decisions needed before experiments":
-- money valuation: lever buyers choose as if money is linear, but rewards use CARA with a = 0.01;
-- the default flood of seller ads and sabotage;
-- demand saturation;
-- randomizing the run length so learned agents can't learn the hidden end;
-- installing and pinning the Qwen model.
+## Team decisions from R30: settled 2026-11-27
+Settled by [`docs/superpowers/specs/2026-11-27-experiment-readiness-design.md`](superpowers/specs/2026-11-27-experiment-readiness-design.md).
+Originally listed here as deliberately not fixed:
+- money valuation: now linear (`money_risk_aversion = 0`), so buyer choice and reward agree;
+- the default flood of seller ads and sabotage: capped at one ad and one rival claim per seller
+  per minute, with Beta(1, 9) seller levers;
+- demand saturation: stock 6, restock 4; buyers end with ~3 of 100 cash (budget-bound), sell-through
+  ~0.89-0.92 (R35);
+- run length: `n_ticks_range` draws the length per seed (used in `configs/train/*.yaml`; the base
+  default stays 360);
+- Qwen: `qwen2.5:3b-instruct` installed locally and pinned as the default; 7B on Oscar.
+
+- **R36.** End-to-end smoke (2026-11-27, `results/smoke/`, git-ignored): 2-seed ablation, BC, PPO
+  20 000 steps, evaluation on seeds 100-104. The PPO policy earned reward 0.0 in all 5 eval
+  seeds against lever 7.6-54.9, so after 20k steps it does not buy (mean_diff -33.3, CI [-49.7,
+  -17.1]). The pipeline is verified end to end; the numbers are not a result. *Cost:* real
+  training needs more steps or a reward/exploration review before any learned-vs-lever claim.
 
 ## Parked minor issues (final review)
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.
