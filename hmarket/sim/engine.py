@@ -123,6 +123,7 @@ class Engine:
         external: set[str] = frozenset(),
         renderer=None,
         llm_client=None,
+        agent_overrides: dict[str, AgentFactory] | None = None,
     ):
         if agent_factory is None:
             # Default: lever/null/llm agents from the spec kind. Sellers get θ̄ (Ruling R8),
@@ -131,6 +132,8 @@ class Engine:
                 return make_agent(spec, rng, cfg, llm_client, theta_bar=self._theta_bar)
         self.cfg = cfg
         self._factory = agent_factory
+        # id -> factory, built from the unchanged spec and that agent's usual rng child.
+        self._overrides = dict(agent_overrides or {})
         self._writer = writer
         self._external = frozenset(external)
         self._renderer = renderer if renderer is not None else TemplateRenderer()  # .render(out_msg, sender_role, rng) -> str
@@ -168,6 +171,9 @@ class Engine:
         unknown = self._external - set(self._ids)
         if unknown:
             raise ValueError(f"unknown external agents: {sorted(unknown)}")
+        bad = set(self._overrides) - set(self._ids)
+        if bad:
+            raise ValueError(f"unknown agent_overrides ids: {sorted(bad)}")
         self._buyers = [a for a in self._ids if self._specs[a].role == "buyer"]
         self._sellers = [a for a in self._ids if self._specs[a].role == "seller"]
         # θ̄ for logged price gaps: the buyers' mean taste.
@@ -188,7 +194,8 @@ class Engine:
             if aid in self._external:
                 self._ext_levers[aid] = dict(spec.levers)
             else:
-                self._agents[aid] = self._factory(spec, np.random.default_rng(child))
+                factory = self._overrides.get(aid, self._factory)
+                self._agents[aid] = factory(spec, np.random.default_rng(child))
 
         self._tick_schedules: dict[int, list[tuple[str, ScheduleSpec]]] = {}
         self._trigger_schedules: dict[str, list[tuple[str, ScheduleSpec]]] = {}

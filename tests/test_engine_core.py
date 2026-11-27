@@ -387,3 +387,16 @@ def test_null_range_log_unchanged(tmp_path):
     strip = lambda evs: [{k: v for k, v in e.items() if k not in ("config", "config_hash")}
                          for e in evs]
     assert strip(ev) == strip(ev2)
+
+
+def test_agent_overrides_same_population(tmp_path):
+    from hmarket.agents.factory import make_agent
+    from hmarket.run import run_simulation
+    cfg = SimConfig(n_ticks=48)
+    plain = run_simulation(cfg, tmp_path / "a")
+    over = run_simulation(
+        cfg, tmp_path / "b",
+        agent_overrides={"b00": lambda spec, rng: make_agent(spec, rng, cfg)})
+    assert (plain / "events.jsonl").read_bytes() == (over / "events.jsonl").read_bytes()
+    with pytest.raises(ValueError, match="unknown"):
+        Engine(cfg, agent_overrides={"zz99": lambda spec, rng: NullAgent(spec, rng)}).reset()

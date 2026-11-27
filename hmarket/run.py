@@ -37,13 +37,15 @@ def _uses_llm(cfg: SimConfig) -> bool:
 
 def run_simulation(cfg: SimConfig, out_dir: Path, agent_factory: AgentFactory | None = None,
                    llm_client=None, overwrite: bool = False,
-                   compress: bool = False) -> Path:
+                   compress: bool = False,
+                   agent_overrides: dict[str, AgentFactory] | None = None) -> Path:
     """Run one simulation. When the config uses an LLM and no `llm_client` is given, an
     OpenAICompatClient is built from `cfg.llm`. With `channels.render_text_with_llm` on, message
     text is rendered by LLMRenderer (template fallback). Raises FileExistsError if the run
     directory exists, unless `overwrite` (the old directory is then removed first). `compress`
     writes `events.jsonl.gz` (deterministic bytes) instead of `events.jsonl`; it is not a config
-    field, so the run directory name is unchanged."""
+    field, so the run directory name is unchanged. `agent_overrides` maps agent ids to factories
+    that replace the default agent (same spec and rng child; see `Engine`)."""
     run_dir = Path(out_dir) / f"{config_hash(cfg)}-s{cfg.seed}"
     if run_dir.exists():
         if not overwrite:
@@ -65,7 +67,7 @@ def run_simulation(cfg: SimConfig, out_dir: Path, agent_factory: AgentFactory | 
     start = time.perf_counter()
     with EventWriter(run_dir / ("events.jsonl.gz" if compress else "events.jsonl")) as writer:
         result = Engine(cfg, agent_factory, writer=writer, renderer=renderer,
-                        llm_client=llm_client).run()
+                        llm_client=llm_client, agent_overrides=agent_overrides).run()
     wall = time.perf_counter() - start
 
     summary = {**dataclasses.asdict(result), "config_hash": config_hash(cfg), "seed": cfg.seed,

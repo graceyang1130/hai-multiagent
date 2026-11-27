@@ -1,0 +1,102 @@
+"""Paired evaluation: a trained policy replaces one lever agent, seed by seed.
+
+    python -m hmarket.train.evaluate --model PATH --agent ID --config PATH --seeds SPEC
+        --out DIR [--set k=v ...]
+
+`SPEC` is `a..b` (inclusive) or a comma list. Each seed runs the same config twice, into
+`OUT/lever` (defaults) and `OUT/policy` (the policy plays `--agent`); everything else in the
+spec is identical. Writes `OUT/eval.csv` and `OUT/eval_summary.json` (mean reward difference
+with a 95% bootstrap CI over seeds).
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from hmarket.analysis.table import run_metrics
+from hmarket.metrics.load import load_run
+from hmarket.run import _parse_set, run_simulation
+from hmarket.sim.config import SimConfig, load_config
+from hmarket.train.policy_agent import PolicyAgent, load_policy
+
+METRICS = ("realized_surplus", "buyer_surplus", "price_value_corr")
+
+
+def _minutes(run_dir: Path) -> float:
+    run = load_run(run_dir)
+    return run.n_ticks / run.ticks_per_minute
+
+
+def _row_side(run_dir: Path, agent: str) -> dict:
+    reward = float(json.loads((run_dir / "summary.json").read_text())["totals"][agent])
+    m = run_metrics(run_dir)
+    return {"n_ticks": int(m["n_ticks"]), "reward": reward,
+            "reward_per_min": reward / _minutes(run_dir), **{k: m[k] for k in METRICS}}
+
+
+def bootstrap_ci(x, n_boot: int = 2000) -> list[float]:
+    x = np.asarray(x, float)
+    rng = np.random.default_rng(0)
+    means = x[rng.integers(0, len(x), size=(n_boot, len(x)))].mean(axis=1)
+    return [float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))]
+
+
+def evaluate(model_path, agent: str, cfg: SimConfig, seeds, out, compress: bool = True
+             ) -> pd.DataFrame:
+    out = Path(out)
+    model = load_policy(model_path)
+    rows = []
+    for seed in seeds:
+        c = dataclasses.replace(cfg, seed=int(seed))
+        lever = run_simulation(c, out / "lever", compress=compress)
+        pol = run_simulation(
+            c, out / "policy", compress=compress,
+            agent_overrides={agent: lambda spec, rng: PolicyAgent(spec, rng, model, c)})
+        a, b = _row_side(lever, agent), _row_side(pol, agent)
+        if a["n_ticks"] != b["n_ticks"]:
+            raise ValueError(f"seed {seed}: run lengths differ ({a['n_ticks']} vs {b['n_ticks']})")
+        row = {"seed": int(seed), "n_ticks": a["n_ticks"]}
+        for k in ("reward", "reward_per_min", *METRICS):
+            row[f"{k}_lever"], row[f"{k}_policy"] = a[k], b[k]
+        row["reward_diff"] = b["reward"] - a["reward"]
+        rows.append(row)
+    df = pd.DataFrame(rows)
+    out.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out / "eval.csv", index=False)
+    summary = {"n": len(df), "mean_diff": float(df["reward_diff"].mean()),
+               "ci95": bootstrap_ci(df["reward_diff"])}
+    (out / "eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return df
+
+
+def parse_seeds(spec: str) -> list[int]:
+    if ".." in spec:
+        lo, hi = spec.split("..", 1)
+        return list(range(int(lo), int(hi) + 1))
+    return [int(s) for s in spec.split(",")]
+
+
+def main(argv: list[str] | None = None) -> pd.DataFrame:
+    ap = argparse.ArgumentParser(prog="python -m hmarket.train.evaluate",
+                                 description=__doc__.split("\n")[0])
+    ap.add_argument("--model", required=True, type=Path)
+    ap.add_argument("--agent", required=True)
+    ap.add_argument("--config", required=True, type=Path)
+    ap.add_argument("--seeds", required=True)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--set", dest="overrides", nargs="+", action="extend", default=[],
+                    type=_parse_set, metavar="KEY=VALUE")
+    args = ap.parse_args(argv)
+    cfg = load_config(args.config, dict(args.overrides))
+    df = evaluate(args.model, args.agent, cfg, parse_seeds(args.seeds), args.out)
+    print((args.out / "eval_summary.json").read_text())
+    return df
+
+
+if __name__ == "__main__":
+    main()
