@@ -1,0 +1,3 @@
+# Training config for a learned seller: defaults, with run length drawn per seed so the agent
+# cannot learn the hidden end. The learned agent is typically s0.
+n_ticks_range: [300, 420]

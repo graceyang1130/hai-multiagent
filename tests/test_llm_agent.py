@@ -1,6 +1,7 @@
 """Task 15: the LLM agent wrapper (prompt rendering, JSON reply parsing, field extraction) and
 LLM text rendering. Only FakeLLMClient is used; no model is ever called."""
 import json
+import os
 import re
 
 import numpy as np
@@ -553,3 +554,16 @@ def test_buyer_prompt_states_money_value_from_config():
                        fake := FakeLLMClient(["{}"]))
     agent.act(buyer_obs())
     assert f"{_m.exp(-0.02 * 50.0):.2f}" in fake.calls[0][0][0]["content"]
+
+
+@pytest.mark.llm
+@pytest.mark.skipif(os.environ.get("HMARKET_LLM_LIVE") != "1", reason="set HMARKET_LLM_LIVE=1")
+def test_llm_small_market_live(tmp_path):
+    """configs/experiments/llm_small.yaml (12 ticks) runs against the live local model."""
+    from pathlib import Path
+    from hmarket.sim.config import load_config
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "configs/experiments/llm_small.yaml", {"n_ticks": 12})
+    run_dir = run_simulation(cfg, tmp_path / "live")
+    usage = json.loads((run_dir / "llm_usage.json").read_text())
+    assert usage["prompt_tokens"] > 0

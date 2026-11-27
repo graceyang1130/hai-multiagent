@@ -1,0 +1,18 @@
+# Small market with two LLM buyers and one LLM seller (needs a local Ollama; docs/llm-setup.md).
+# Base config of configs/studies/llm_small.yaml.
+n_ticks: 120
+buyers:
+  n: 8
+  llm_ids: [b00, b01]
+sellers:
+  n: 3
+  presets: [null, null, null]
+  value_dists:
+    - {type: normal, mu: 15, sigma: 2}
+    - {type: normal, mu: 12, sigma: 3}
+    - type: mixture
+      components:
+        - {type: normal, mu: 16, sigma: 1.5}
+        - {type: normal, mu: 4, sigma: 1.5}
+      weights: [0.5, 0.5]
+  llm_ids: [s0]

@@ -1,0 +1,9 @@
+# Lever vs LLM agents on the small market of configs/experiments/llm_small.yaml (use it as --base).
+# `lever` swaps the LLM agents (b00, b01, s0) for lever agents; `llm` keeps them.
+name: llm_small
+seeds: [0, 1]
+conditions:
+  lever:
+    buyers.llm_ids: []
+    sellers.llm_ids: []
+  llm: {}

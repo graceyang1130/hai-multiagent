@@ -1,0 +1,72 @@
+# Ablation ladder (spec 10.5): features added one rung at a time so effects can be attributed.
+# Base: configs/base.yaml. r1 no communication; r2 + own-transaction ratings; r3 + gossip and
+# complaints (everyone truthful); r4 + seller claims, with lying (truthfulness Beta(2,5));
+# r5 + rival claims, with sabotage (Beta(5,2)); r6 + seller adaptation (responsiveness and
+# rumor_reaction back at their default Beta(2,2) draws).
+name: ablation
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+conditions:
+  r1_no_comm:
+    channels.ratings_enabled: false
+    channels.gossip_enabled: false
+    channels.complaints_enabled: false
+    channels.seller_claims_enabled: false
+    channels.rival_claims_enabled: false
+    sellers.levers.responsiveness: {dist: fixed, value: 0}
+    sellers.levers.rumor_reaction: {dist: fixed, value: 0}
+    sellers.levers.sabotage_rate: {dist: fixed, value: 0}
+    buyers.levers.truthfulness: {dist: fixed, value: 1}
+    sellers.levers.truthfulness: {dist: fixed, value: 1}
+  r2_ratings:
+    channels.ratings_enabled: true
+    channels.gossip_enabled: false
+    channels.complaints_enabled: false
+    channels.seller_claims_enabled: false
+    channels.rival_claims_enabled: false
+    sellers.levers.responsiveness: {dist: fixed, value: 0}
+    sellers.levers.rumor_reaction: {dist: fixed, value: 0}
+    sellers.levers.sabotage_rate: {dist: fixed, value: 0}
+    buyers.levers.truthfulness: {dist: fixed, value: 1}
+    sellers.levers.truthfulness: {dist: fixed, value: 1}
+  r3_gossip:
+    channels.ratings_enabled: true
+    channels.gossip_enabled: true
+    channels.complaints_enabled: true
+    channels.seller_claims_enabled: false
+    channels.rival_claims_enabled: false
+    sellers.levers.responsiveness: {dist: fixed, value: 0}
+    sellers.levers.rumor_reaction: {dist: fixed, value: 0}
+    sellers.levers.sabotage_rate: {dist: fixed, value: 0}
+    buyers.levers.truthfulness: {dist: fixed, value: 1}
+    sellers.levers.truthfulness: {dist: fixed, value: 1}
+  r4_deception:
+    channels.ratings_enabled: true
+    channels.gossip_enabled: true
+    channels.complaints_enabled: true
+    channels.seller_claims_enabled: true
+    channels.rival_claims_enabled: false
+    sellers.levers.responsiveness: {dist: fixed, value: 0}
+    sellers.levers.rumor_reaction: {dist: fixed, value: 0}
+    sellers.levers.sabotage_rate: {dist: fixed, value: 0}
+    buyers.levers.truthfulness: {dist: beta, a: 2, b: 5}
+    sellers.levers.truthfulness: {dist: beta, a: 2, b: 5}
+  r5_sabotage:
+    channels.ratings_enabled: true
+    channels.gossip_enabled: true
+    channels.complaints_enabled: true
+    channels.seller_claims_enabled: true
+    channels.rival_claims_enabled: true
+    sellers.levers.responsiveness: {dist: fixed, value: 0}
+    sellers.levers.rumor_reaction: {dist: fixed, value: 0}
+    sellers.levers.sabotage_rate: {dist: beta, a: 5, b: 2}
+    buyers.levers.truthfulness: {dist: beta, a: 2, b: 5}
+    sellers.levers.truthfulness: {dist: beta, a: 2, b: 5}
+  r6_adaptation:
+    channels.ratings_enabled: true
+    channels.gossip_enabled: true
+    channels.complaints_enabled: true
+    channels.seller_claims_enabled: true
+    channels.rival_claims_enabled: true
+    sellers.levers.sabotage_rate: {dist: beta, a: 5, b: 2}
+    buyers.levers.truthfulness: {dist: beta, a: 2, b: 5}
+    sellers.levers.truthfulness: {dist: beta, a: 2, b: 5}

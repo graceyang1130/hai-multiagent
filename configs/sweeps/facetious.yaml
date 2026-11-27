@@ -1,0 +1,10 @@
+# Seller noise: facetious (joking) messages and unit-level honesty (base: configs/base.yaml).
+name: facetious
+n_points: 20
+seeds_per_point: 3
+sweep_seed: 0
+factors:
+  sellers.levers.facetious_prob: [0, 1]
+  sellers.levers.facetious_scale: [0, 1]
+  sellers.levers.facetious_up_bias: [0, 1]
+  sellers.levers.unit_honesty: [0, 1]
