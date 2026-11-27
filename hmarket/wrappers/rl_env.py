@@ -167,6 +167,17 @@ def _entries(x, lo: float, hi: float, default: float) -> np.ndarray:
     return np.clip(np.where(np.isfinite(a), a, default), lo, hi)
 
 
+def rate_once(dec: Decision, obs: Observation, rated: dict, key) -> None:
+    """Drop `dec.ratings` if the buyer's latest purchase was already rated; else remember it.
+    `rated` maps `key` (e.g. the agent id) to the order of the last purchase it rated."""
+    if dec.ratings:
+        order = obs.purchases[-1].order
+        if rated.get(key) == order:
+            dec.ratings = []
+        else:
+            rated[key] = order
+
+
 def decode_action(action: dict, obs: Observation, role: str, max_listings: int = 32, *,
                   spec: AgentSpec | None = None, cfg: SimConfig | None = None) -> Decision:
     """The engine Decision for an env action (action layouts in `MarketParallelEnv`).
@@ -412,12 +423,7 @@ class MarketParallelEnv(ParallelEnv):
     def _decode(self, agent: str, action, obs: Observation) -> Decision:
         dec = decode_action(action, obs, self._roles[agent], self.max_listings,
                             spec=self.engine.specs[agent], cfg=self.cfg)
-        if dec.ratings:  # rate each purchase at most once
-            order = obs.purchases[-1].order
-            if self._rated.get(agent) == order:
-                dec.ratings = []
-            else:
-                self._rated[agent] = order
+        rate_once(dec, obs, self._rated, agent)  # rate each purchase at most once
         return dec
 
     def _observations(self) -> dict[str, np.ndarray]:

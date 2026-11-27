@@ -1,17 +1,21 @@
 """Paired evaluation: a trained policy replaces one lever agent, seed by seed.
 
     python -m hmarket.train.evaluate --model PATH --agent ID --config PATH --seeds SPEC
-        --out DIR [--set k=v ...]
+        --out DIR [--deterministic] [--set k=v ...]
 
 `SPEC` is `a..b` (inclusive) or a comma list. Each seed runs the same config twice, into
 `OUT/lever` (defaults) and `OUT/policy` (the policy plays `--agent`); everything else in the
-spec is identical. Writes `OUT/eval.csv` and `OUT/eval_summary.json` (mean reward difference
-with a 95% bootstrap CI over seeds).
+spec is identical. The policy samples its actions with the agent's own RNG (reproducible per
+seed, ruling R37); `--deterministic` takes the per-head argmax instead (usually always waits).
+Writes `OUT/eval.csv` and `OUT/eval_summary.json` (mean reward difference with a 95% bootstrap
+CI over seeds, plus the model path and sha256, agent, seeds, mode and config hash); each policy
+run directory gets a `policy.json` with the same model/mode record.
 """
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 from pathlib import Path
 
@@ -21,7 +25,7 @@ import pandas as pd
 from hmarket.analysis.table import run_metrics
 from hmarket.metrics.load import load_run
 from hmarket.run import _parse_set, run_simulation
-from hmarket.sim.config import SimConfig, load_config
+from hmarket.sim.config import SimConfig, config_hash, load_config
 from hmarket.train.policy_agent import PolicyAgent, load_policy
 
 METRICS = ("realized_surplus", "buyer_surplus", "price_value_corr")
@@ -46,17 +50,24 @@ def bootstrap_ci(x, n_boot: int = 2000) -> list[float]:
     return [float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))]
 
 
-def evaluate(model_path, agent: str, cfg: SimConfig, seeds, out, compress: bool = True
-             ) -> pd.DataFrame:
+def evaluate(model_path, agent: str, cfg: SimConfig, seeds, out, compress: bool = True,
+             deterministic: bool = False) -> pd.DataFrame:
     out = Path(out)
     model = load_policy(model_path)
+    seeds = [int(s) for s in seeds]
+    record = {"path": str(model_path),
+              "sha256": hashlib.sha256(Path(model_path).read_bytes()).hexdigest()}
+    policy_json = {"model": record["path"], "sha256": record["sha256"], "agent": agent,
+                   "deterministic": deterministic}
     rows = []
     for seed in seeds:
         c = dataclasses.replace(cfg, seed=int(seed))
         lever = run_simulation(c, out / "lever", compress=compress)
         pol = run_simulation(
             c, out / "policy", compress=compress,
-            agent_overrides={agent: lambda spec, rng: PolicyAgent(spec, rng, model, c)})
+            agent_overrides={agent: lambda spec, rng: PolicyAgent(
+                spec, rng, model, c, deterministic=deterministic)})
+        (pol / "policy.json").write_text(json.dumps(policy_json, indent=2) + "\n")
         a, b = _row_side(lever, agent), _row_side(pol, agent)
         if a["n_ticks"] != b["n_ticks"]:
             raise ValueError(f"seed {seed}: run lengths differ ({a['n_ticks']} vs {b['n_ticks']})")
@@ -69,7 +80,9 @@ def evaluate(model_path, agent: str, cfg: SimConfig, seeds, out, compress: bool 
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "eval.csv", index=False)
     summary = {"n": len(df), "mean_diff": float(df["reward_diff"].mean()),
-               "ci95": bootstrap_ci(df["reward_diff"])}
+               "ci95": bootstrap_ci(df["reward_diff"]), "model": record, "agent": agent,
+               "seeds": seeds, "deterministic": deterministic,
+               "config_hash": config_hash(cfg)}
     (out / "eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return df
 
@@ -89,11 +102,14 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
     ap.add_argument("--config", required=True, type=Path)
     ap.add_argument("--seeds", required=True)
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--deterministic", action="store_true",
+                    help="argmax actions instead of sampling (usually never buys)")
     ap.add_argument("--set", dest="overrides", nargs="+", action="extend", default=[],
                     type=_parse_set, metavar="KEY=VALUE")
     args = ap.parse_args(argv)
     cfg = load_config(args.config, dict(args.overrides))
-    df = evaluate(args.model, args.agent, cfg, parse_seeds(args.seeds), args.out)
+    df = evaluate(args.model, args.agent, cfg, parse_seeds(args.seeds), args.out,
+                  deterministic=args.deterministic)
     print((args.out / "eval_summary.json").read_text())
     return df
 
