@@ -127,3 +127,41 @@ took about 90 s.
   ```
 
   Then submit with `OLLAMA_MODELS=~/ollama_models sbatch --export=ALL ...`.
+
+## 6. Runbook: first session after the account is approved
+
+Status as of 2026-11-27: the account for `gyyang` is requested (Exploratory without PI) and not
+yet approved. Nothing has run on Oscar yet.
+
+0. **Connection:** the user runs `ssh -fN oscar` in their own terminal (password + Duo).
+   `ssh -O check oscar` should say `Master running`. If not, ask; don't retry blindly.
+1. **Setup:** run `scripts/oscar/sync.sh`, then `ssh oscar 'bash hai-multiagent/scripts/oscar/setup.sh'`.
+   - If `pip install --user uv` or uv's Python download fails, fall back to
+     `module load miniforge3/25.3.0-3` with a Python 3.13 conda env, then edit `setup.sh`.
+   - If home is near its 20 GB quota (`checkquota`), move `.venv` to scratch and symlink it.
+2. **Smoke on the debug queues.** Command-line flags override `#SBATCH`.
+   ```bash
+   ssh oscar 'cd hai-multiagent && sbatch -p debug -c 4 -t 0:20:00 -o results/slurm/%x-%j.out --wrap "source scripts/oscar/env.sh && pytest -q -m \"not slow\""'
+   ssh oscar 'cd hai-multiagent && sbatch -p debug -t 0:15:00 --array=0 scripts/oscar/train.sbatch oscar_smoke configs/train/buyer.yaml b00 2048'
+   ```
+   Expect about 350 passed, then `results/train/oscar_smoke/seed0/eval/eval_summary.json`.
+   Note the wall time per 2,048 PPO steps, to size the real runs.
+3. **Models:** in `interact -q gpu-debug -g 1 -t 0:20:00`, or the `gpu` queue, run
+   `module load ollama`, then `OLLAMA_MODELS=/oscar/data/shared/ollama_models ollama serve &`,
+   then `ollama list`. Record whether `qwen2.5:7b-instruct` is there, or the closest Qwen tag, in
+   CLAUDE.md (the Qwen line) and `docs/llm-setup.md`. If it's missing, pull it into
+   `~/scratch/ollama_models` (section 5).
+4. **Real runs.** Chain them with `--dependency=afterok:<id>`.
+   1. Ablation study (6 rungs x 10 seeds):
+      `sbatch scripts/oscar/study.sbatch configs/studies/ablation.yaml results/ablation`.
+   2. BC on the ablation logs (the `--wrap` command in section 4).
+   3. PPO, 5 seeds:
+      `sbatch scripts/oscar/train.sbatch buyer_1m configs/train/buyer.yaml b00 1000000 results/train/bc/model.zip`.
+      Set `-t` from the step-2 timing, plus about 50% headroom.
+   4. Focus sweeps, 20 points x 3 seeds each: `diffusion`, `facetious` and `adversarial` via
+      `--wrap` (section 4).
+   5. LLM study once step 3 is settled:
+      `sbatch scripts/oscar/llm_study.sbatch configs/studies/llm_small.yaml results/llm_small qwen2.5:7b-instruct`.
+5. **Afterwards:** run `scripts/oscar/pull.sh <subdir>` for each output. Put the numbers in
+   README "Where we are" and update CLAUDE.md Status. Fix anything in `scripts/oscar/` that broke
+   on the real cluster, and note it here.

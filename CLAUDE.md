@@ -193,5 +193,6 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   numbers in README); train longer before any learned-agent claim.
 - 2026-11-27 (later): **Oscar set up on the repo side** (`docs/oscar.md`, `scripts/oscar/`): ssh
   entry `oscar` with a shared connection (one Duo per session), rsync sync, uv venv, Slurm scripts
-  for studies, PPO arrays and LLM studies. Not yet run on Oscar (needs an approved
-  account). Next: setup, a debug-queue smoke job, `ollama list`, then real PPO runs.
+  for studies, PPO arrays and LLM studies. Account `gyyang` requested 2026-11-27 (Exploratory,
+  no PI); nothing has run on Oscar yet. **Next session: follow `docs/oscar.md` section 6
+  (runbook)** once the user has opened the connection with `ssh -fN oscar`.
