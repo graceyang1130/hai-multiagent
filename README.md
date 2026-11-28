@@ -123,6 +123,7 @@ The full design (with the literature behind each choice) is in
 | Run a study (conditions x seeds) | `hmarket/sweeps/study.py`, `configs/studies/` |
 | Tabulate results | `hmarket/analysis/table.py` |
 | Train or evaluate a learned agent | `hmarket/train/`, `configs/train/` |
+| Run on Oscar (accounts, ssh, Slurm jobs) | `docs/oscar.md`, `scripts/oscar/` |
 | Check the tests | `tests/` (`-m slow` validation scenarios, `-m llm` live LLM) |
 
 ## Usage
@@ -211,8 +212,8 @@ python -m hmarket.train.evaluate --model results/train/ppo/model.zip --agent b00
 
 ### LLM agents
 
-- **Setup:** see [`docs/llm-setup.md`](docs/llm-setup.md) (Ollama on a laptop, vLLM on Oscar,
-  and `python -m hmarket.llm.ping`).
+- **Setup:** see [`docs/llm-setup.md`](docs/llm-setup.md) (Ollama on a laptop and on Oscar,
+  and `python -m hmarket.llm.ping`); Oscar jobs: [`docs/oscar.md`](docs/oscar.md).
 - **Enable:** set `buyers.kind: llm` / `sellers.kind: llm`, or list ids in `buyers.llm_ids` /
   `sellers.llm_ids`.
 - **Change model:** set `llm.model` and `llm.base_url`. Default is `qwen2.5:3b-instruct`
@@ -278,7 +279,7 @@ The dates are a proposal for the team to adjust. The presentation is on Dec 8 or
 4. **Learned agents (Milestone 3, ~Dec 1–5, in parallel; pipeline works, needs real training).**
    - LLM agents (Qwen) on a small population.
    - RL or imitation agents trained on the sweep dataset, evaluated on held-out conditions.
-   - Choose compute (laptop, CS cluster or Oscar).
+   - Compute: Oscar (CPU `batch` for studies and PPO, `gpu` for LLM studies); `docs/oscar.md`.
 5. **Analysis, figures and talk (~Dec 5–8).** Then the paper (~Dec 9–11).
 
 Known caveats to report or fix:

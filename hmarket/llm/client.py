@@ -67,8 +67,11 @@ class OpenAICompatClient:
         self.usage = UsageLog()
         self._sleep = sleep
         self._cache_dir = Path(cfg.cache_dir)
+        # HMARKET_LLM_BASE_URL moves the transport only (e.g. a per-job Ollama port on Oscar);
+        # cache keys and run configs keep cfg.base_url.
+        self.base_url = os.environ.get("HMARKET_LLM_BASE_URL") or cfg.base_url
         self._client = client or openai.OpenAI(
-            base_url=cfg.base_url,
+            base_url=self.base_url,
             api_key=os.environ.get(cfg.api_key_env or "", "none"),
             timeout=cfg.timeout_s,
             max_retries=0,

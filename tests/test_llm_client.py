@@ -161,3 +161,15 @@ def test_cache_key_includes_max_tokens_and_base_url(tmp_path):
         base, LLMConfig(cache_dir=base.cache_dir, max_tokens=64),
         LLMConfig(cache_dir=base.cache_dir, base_url="http://gpu-node:8000/v1"))}
     assert len(keys) == 3
+
+
+def test_base_url_env_override(tmp_path, monkeypatch):
+    """HMARKET_LLM_BASE_URL moves the transport only: the cache key keeps the config's base_url."""
+    cfg = LLMConfig(cache_dir=str(tmp_path))
+    plain = OpenAICompatClient(cfg)
+    monkeypatch.setenv("HMARKET_LLM_BASE_URL", "http://127.0.0.1:40123/v1")
+    moved = OpenAICompatClient(cfg)
+    assert str(moved._client.base_url).rstrip("/") == "http://127.0.0.1:40123/v1"
+    assert str(plain._client.base_url).rstrip("/") == cfg.base_url
+    msgs = [{"role": "user", "content": "hi"}]
+    assert moved._key(msgs, False) == plain._key(msgs, False)

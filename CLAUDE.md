@@ -62,7 +62,8 @@ Record each decision here (or in `docs/decisions.md` once there are several), wi
       `hmarket/metrics/` (lie/fabrication/sabotage rates, trust calibration and reliance,
       rumor reach/t50/depth, efficiency vs the MILP bound and vs a full-information run). Collusion
       has no dedicated metric yet.
-- [ ] Compute: CS dept cluster or Oscar.
+- [x] **Compute: Oscar** (free Exploratory accounts). CPU `batch` for studies/PPO, `gpu` +
+      CCV's Ollama module for LLM studies; code synced by rsync (private repo). `docs/oscar.md`.
 
 ### Decisions needed before experiments
 
@@ -76,8 +77,8 @@ All settled 2026-11-27 (design: `docs/superpowers/specs/2026-11-27-experiment-re
 - [x] **Run length.** `n_ticks_range` draws the length per seed; used in `configs/train/*.yaml`
   (base default stays 360).
 - [x] **Qwen model.** `qwen2.5:3b-instruct` installed locally and pinned as the default; 7B on Oscar.
-      Assumption (unverified): the Oscar tag is `qwen2.5:7b-instruct`. Confirm against what Oscar's
-      vLLM serves before the first Oscar run and update `docs/llm-setup.md` if it differs.
+      Assumption (unverified): the Oscar tag is `qwen2.5:7b-instruct`. Confirm with `ollama list` on
+      CCV's shared models (`docs/oscar.md` section 5) before the first Oscar LLM run.
 
 ## Milestones
 
@@ -128,7 +129,8 @@ HAI Final Project Proposal.pdf
 CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
-docs/llm-setup.md         Qwen via Ollama (laptop) / vLLM (GPU), model pinning, ping check
+docs/llm-setup.md         Qwen via Ollama (laptop, Oscar) / vLLM (GPU), model pinning, ping check
+docs/oscar.md             Oscar: account, ssh (shared connection), setup, Slurm job scripts, LLM jobs
 docs/decisions.md         build rulings (R1–R38) + parked issues: what was decided, cost if wrong
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
 docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
@@ -158,6 +160,7 @@ configs/studies/         ablation (6 rungs), llm_small (run with study.py)
 configs/experiments/     llm_small.yaml (base config for the LLM study)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
+scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
 
@@ -188,3 +191,7 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   `HMARKET_LLM_LIVE=1`. Smoke numbers and notes for the team: `README.md` -> "Where we are".
   Open: the 20k-step PPO smoke policy trails the lever buyer under sampled evaluation (R36/R37;
   numbers in README); train longer before any learned-agent claim.
+- 2026-11-27 (later): **Oscar set up on the repo side** (`docs/oscar.md`, `scripts/oscar/`): ssh
+  entry `oscar` with a shared connection (one Duo per session), rsync sync, uv venv, Slurm scripts
+  for studies, PPO arrays and LLM studies. Not yet run on Oscar (needs an approved
+  account). Next: setup, a debug-queue smoke job, `ollama list`, then real PPO runs.

@@ -2,7 +2,7 @@
 
 All LLM calls go through `hmarket.llm.client.LLMClient`, which speaks the OpenAI chat API.
 The default is the 3B Qwen instruct model (`llm.model: qwen2.5:3b-instruct`), installed locally via
-Ollama. 7B (`qwen2.5:7b-instruct`) stays the recommendation on Oscar/vLLM. Changing models is a
+Ollama. 7B (`qwen2.5:7b-instruct`) is the recommendation on Oscar. Changing models is a
 config change only: edit `llm.model` and `llm.base_url` (and `llm.api_key_env` if the server
 needs a key, naming the environment variable that holds it).
 
@@ -15,7 +15,13 @@ ollama serve                          # serves http://localhost:11434/v1
 
 Defaults already point at `http://localhost:11434/v1`, so no config change is needed.
 
-## GPU (Oscar or department machines): vLLM
+## Oscar: Ollama module
+
+`scripts/oscar/llm_study.sbatch` loads CCV's `ollama` module inside a GPU job, serves on a free
+port, and sets `HMARKET_LLM_BASE_URL` (a transport-only override of `llm.base_url`: config
+hashes and cache keys keep the configured value). Details: `docs/oscar.md` section 5.
+
+## Other GPU machines: vLLM
 
 ```bash
 vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000
