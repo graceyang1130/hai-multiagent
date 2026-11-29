@@ -17,7 +17,7 @@ rule-based, RL or LLM agents.
 evaluation against lever agents) works end to end.
 
 **Built, reviewed and tested** (352 tests pass; the 2 live-LLM tests pass with `HMARKET_LLM_LIVE=1`). All work lives on
-branch `grace`. The latest commits are local only and haven't been pushed.
+branch `grace` (pushed to GitHub).
 
 - **Engine:**
   - 30-minute runs in 5-second ticks (360);
