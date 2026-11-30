@@ -3,6 +3,7 @@ LLM text rendering. Only FakeLLMClient is used; no model is ever called."""
 import json
 import os
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -567,3 +568,41 @@ def test_llm_small_market_live(tmp_path):
     run_dir = run_simulation(cfg, tmp_path / "live")
     usage = json.loads((run_dir / "llm_usage.json").read_text())
     assert usage["prompt_tokens"] > 0
+
+
+# ---------------------------------------------------------------- reputation advisor
+def _adv_agent(advisor, client):
+    from test_lever_buyer import NEUTRAL
+    return LLMAgent(AgentSpec("b00", "buyer", "llm", dict(NEUTRAL), None,
+                              utility=BuyerUtility(1.2)), np.random.default_rng(0), client,
+                    persona="a careful shopper", advisor=advisor, n_sellers=2)
+
+
+def test_advisor_block_in_prompt():
+    fake = FakeLLMClient(["{}"])
+    _adv_agent(True, fake).act(buyer_obs())
+    user = _user(fake.calls[0][0])
+    assert "Reputation advisor" in user
+    lines = [ln for ln in user.splitlines() if re.match(r"- s\d+: expected value ", ln)]
+    assert len(lines) == 2 and lines[0].startswith("- s0:") and lines[1].startswith("- s1:")
+    assert all(re.search(r"\(confidence (low|medium|high)\)$", ln) for ln in lines)
+
+
+def test_no_advisor_prompt_unchanged():
+    fake = FakeLLMClient(["{}"])
+    _adv_agent(False, fake).act(buyer_obs())
+    fixture = json.loads((Path(__file__).parent / "fixtures"
+                          / "llm_buyer_prompt_no_advisor.json").read_text())
+    assert fake.calls[0][0] == fixture
+
+
+def test_advisor_deterministic(tmp_path):
+    from hmarket.sim.config import load_config
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "configs/experiments/llm_small.yaml",
+                      {"n_ticks": 24, "buyers.personas": {"b00": "advisor"}})
+    logs = []
+    for name in "ab":
+        d = run_simulation(cfg, tmp_path / name, llm_client=FakeLLMClient(['{"plan": "x"}']))
+        logs.append((d / "events.jsonl").read_bytes())
+    assert logs[0] == logs[1]

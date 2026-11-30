@@ -25,6 +25,7 @@ from collections import deque
 import numpy as np
 
 from hmarket.agents.base import BaseAgent
+from hmarket.agents.lever_buyer import LeverBuyer
 from hmarket.llm.client import LLMClient
 from hmarket.sim.config import ChannelConfig
 from hmarket.sim.population import AgentSpec
@@ -51,6 +52,10 @@ _ID_RE = re.compile(r"-?[0-9]{1,18}")  # unit ids given as strings
 MEMORY_PLANS = 5  # earlier plans kept in the prompt (Ruling R20)
 MEMORY_HEARD = 20  # earlier inbox lines kept in the prompt
 PLAN_CHARS = 300  # each kept plan is cut to this length
+# Advisor confidence from the shadow buyer's precision tau (prior 0.04; one purchase adds
+# 1/SIGMA_E^2 = 0.11): below ~1 experience is "low", from ~4 experiences up is "high".
+ADVISOR_TAU_LOW = 0.15
+ADVISOR_TAU_HIGH = 0.5
 MAX_CONSECUTIVE_ERRORS = 20  # client failures in a row before act re-raises (Ruling R22)
 
 
@@ -153,13 +158,15 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
                  notes: list[str] | None = None,
                  heard: list[tuple[str, str, str]] | None = None,
                  theta: float = 1.0, money_risk_aversion: float = 0.01,
-                 endowment: float = 100.0) -> list[dict]:
+                 endowment: float = 100.0,
+                 advisor_lines: list[str] | None = None) -> list[dict]:
     """System prompt (role rules, payoff, "you cannot see the clock", reply schema) and user
     prompt (the observation as text). `channels` None means every channel is on. `notes` (the
     agent's earlier plans) and `heard` (earlier inbox lines as (msg_id, sender, text)) are its
     private memory, oldest first (Ruling R20). `theta` is the buyer's taste: its purchase
     history shows quality q = utility/θ, the scale of claims, ratings and labels (Ruling R7).
-    `money_risk_aversion` and `endowment` (cfg.economy) set the buyer's stated value of money."""
+    `money_risk_aversion` and `endowment` (cfg.economy) set the buyer's stated value of money.
+    `advisor_lines` (one per seller) add a "Reputation advisor" block after the observation."""
     ch = channels if channels is not None else ChannelConfig()
     lo, hi = value_range
     rules = (_buyer_rules(ch, lo, hi, money_risk_aversion, endowment) if role == "buyer"
@@ -176,10 +183,29 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
     )
     return [{"role": "system", "content": system},
             {"role": "user", "content": _observation_text(obs, role, end_warning_minutes, theta)
-             + _memory_text(notes or [], heard or []) + _CLOSING}]
+             + _advisor_text(advisor_lines) + _memory_text(notes or [], heard or [])
+             + _CLOSING}]
 
 
 _CLOSING = "\n\nWhat do you do now? Reply with the JSON object."
+
+
+def _advisor_text(lines: list[str] | None) -> str:
+    if not lines:
+        return ""
+    return ("\n\nReputation advisor (estimates from ratings, messages and your purchases):\n"
+            + "\n".join(lines))
+
+
+def advisor_lines(shadow: LeverBuyer, seller_ids) -> list[str]:
+    """One line per seller: the shadow buyer's expected value and a confidence label."""
+    out = []
+    for s in seller_ids:
+        tau = shadow.beliefs.tau(s)
+        conf = ("low" if tau < ADVISOR_TAU_LOW else "high" if tau >= ADVISOR_TAU_HIGH
+                else "medium")
+        out.append(f"- {s}: expected value {shadow.beliefs.mu(s):.1f} (confidence {conf})")
+    return out
 
 
 def _inbox_line(msg_id: str, sender: str, text: str) -> str:
@@ -498,7 +524,8 @@ class LLMAgent(BaseAgent):
                  persona: str = "", value_range: tuple[float, float] = (0, 20), *,
                  channels: ChannelConfig | None = None,
                  end_warning_minutes: int | None = None,
-                 money_risk_aversion: float = 0.01, endowment: float = 100.0):
+                 money_risk_aversion: float = 0.01, endowment: float = 100.0,
+                 advisor: bool = False, n_sellers: int = 1):
         super().__init__(spec, rng)
         self.client = client
         self.money_risk_aversion, self.endowment = float(money_risk_aversion), float(endowment)
@@ -512,14 +539,24 @@ class LLMAgent(BaseAgent):
         self._heard: deque[Message] = deque(maxlen=MEMORY_HEARD)
         self.theta = spec.utility.theta if spec.utility is not None else 1.0
         self._failures = 0
+        # The advisor's shadow Bayesian buyer; its decisions are discarded. Its rng is drawn
+        # only when the advisor is on, so other agents' streams are unchanged.
+        self._shadow: LeverBuyer | None = None
+        if advisor and spec.role == "buyer":
+            self._shadow = LeverBuyer(spec, np.random.default_rng(rng.integers(2**63)),
+                                      self.value_range, n_sellers, channels=channels)
 
     def act(self, obs: Observation) -> Decision:
+        lines = None
+        if self._shadow is not None:
+            self._shadow.act(obs)  # updates its beliefs; the decision is discarded
+            lines = advisor_lines(self._shadow, obs.seller_ids)
         prompt = build_prompt(obs, self.role, self.persona, channels=self.channels,
                               end_warning_minutes=self.end_warning_minutes,
                               value_range=self.value_range,
                               notes=list(self._plans), theta=self.theta,
                               money_risk_aversion=self.money_risk_aversion,
-                              endowment=self.endowment,
+                              endowment=self.endowment, advisor_lines=lines,
                               heard=[(m.msg_id, m.sender, m.text) for m in self._heard])
         known = list(self._heard)
         self._heard.extend(obs.inbox)

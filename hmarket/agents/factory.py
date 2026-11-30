@@ -25,10 +25,12 @@ def make_agent(spec: AgentSpec, rng: np.random.Generator, cfg: SimConfig, llm_cl
     if spec.kind == "llm":
         if llm_client is None:
             raise ValueError(f"{spec.agent_id} is an llm agent but no llm_client was given")
-        persona = load_personas()[spec.persona]["text"] if spec.persona else ""
+        info = load_personas()[spec.persona] if spec.persona else {"text": "", "advisor": False}
+        persona = info["text"]
         return LLMAgent(spec, rng, llm_client, persona=persona, value_range=eco.value_range,
                         channels=cfg.channels, end_warning_minutes=cfg.end_warning_minutes,
-                        money_risk_aversion=eco.money_risk_aversion, endowment=eco.endowment)
+                        money_risk_aversion=eco.money_risk_aversion, endowment=eco.endowment,
+                        advisor=bool(info.get("advisor")), n_sellers=cfg.sellers.n)
     if spec.kind == "tran_cohen":
         if spec.role != "buyer":
             raise ValueError(f"kind 'tran_cohen' is for buyers only, not {spec.agent_id}")
