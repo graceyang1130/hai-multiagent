@@ -57,12 +57,13 @@ ssh oscar 'bash hai-multiagent/scripts/oscar/setup.sh'  # uv, Python 3.13 venv, 
 - **Re-sync** after every code change. `sync.sh` copies tracked files as they are in the working
   tree.
 - **Setup** installs `uv` with `pip --user`, then builds `.venv` with the `dev,train` extras. It
-  turns `results/` into a link to `~/scratch/hai-results`.
+  turns `results/` into a link to `~/scratch/hai-results`. It worked unchanged on 2026-11-30
+  (login nodes have Python 3.9; uv downloads 3.13).
 - **Storage:**
 
   | Location | Quota | Notes |
   |---|---|---|
-  | Home | 20 GB (account form; the docs say 100 GB) | Snapshots kept; the venv lives here |
+  | Home | 100 GB soft, 125 GB hard (`checkquota`, 2026-11-30) | Snapshots kept; the venv (5.5 GB) lives here |
   | Scratch | 512 GB soft | Files not read in 30 days may be deleted |
 
   Pull anything worth keeping. Check usage with `checkquota`.
@@ -77,6 +78,7 @@ Submit from `~/hai-multiagent` (`ssh oscar 'cd hai-multiagent && sbatch ...'`). 
 | `study.sbatch STUDY OUT [BASE]` | batch, 16 cores | `sweeps.study` then `analysis.table` |
 | `train.sbatch NAME [CONFIG] [AGENT] [STEPS] [INIT]` | batch, 2 cores, array 0-4 | PPO seed = array index, then evaluate on seeds 100..119 |
 | `llm_study.sbatch [STUDY] [OUT] [MODEL] [BASE]` | gpu, 1 GPU | Ollama in-job, `OUT/base.yaml` with `llm.model`, ping, study, table |
+| `submit_all.sh` (run with `bash`, not `sbatch`) | n/a | Submits all of section 6 step 4 with dependencies; prints job ids |
 
 Sweeps, calibration and BC have no script of their own; use `--wrap`:
 
@@ -99,69 +101,69 @@ and cancel with `scancel <jobid>`.
 Bring results back to the laptop with `scripts/oscar/pull.sh [SUBDIR]`. It copies everything
 except event logs.
 
-Timing: 20k PPO steps took about 100 s on a laptop. A 2,048-step job plus a 20-seed evaluation
-took about 90 s.
+Timing on Oscar (2026-11-30, Xeon Platinum 8268, 1 thread): PPO runs at about 64 steps/s
+(2,048 steps in 32 s; the laptop is about 3x faster), so 1M steps is about 4.3 h. The 20-seed
+evaluation takes about 4 min. The non-slow test suite takes 2 min on 4 cores.
+
+Queues: `debug` has only two nodes and was blocked for hours on 2026-11-30 (estimated start 18:41
+for a 13:45 submit), while small `batch` jobs started within a minute. Use `-p batch` with a
+short `-t` for smoke tests (expect 350 passed, then an `eval_summary.json`):
+
+```bash
+ssh oscar 'cd hai-multiagent && sbatch -p batch -c 4 -t 0:20:00 -J pytest -o results/slurm/%x-%j.out --wrap "source scripts/oscar/env.sh && pytest -q -m \"not slow\""'
+ssh oscar 'cd hai-multiagent && sbatch -p batch -t 0:15:00 --array=0 scripts/oscar/train.sbatch oscar_smoke configs/train/buyer.yaml b00 2048'
+```
 
 ## 5. LLM jobs
 
-- **Ollama module:** CCV provides `module load ollama`, with shared models in
-  `/oscar/data/shared/ollama_models`.
+- **Ollama module:** CCV provides `module load ollama` (default `ollama/0.32.14-etiz`, which the
+  job script pins), with shared models in `/oscar/data/shared/ollama_models`. Don't pipe
+  `module load` (`| tail`): that runs it in a subshell and nothing stays loaded. Lmod is not
+  `set -u` safe, so the job script wraps it in `set +u` / `set -u`.
+- **Our model:** the shared folder has no `qwen2.5` instruct tags (2026-11-30: `qwen2.5-coder`,
+  `qwen2.5vl`, `qwen3`, `qwen3.5`, `qwen3.6`, `qwen3.8`). `qwen2.5:7b-instruct` was pulled into
+  `~/scratch/ollama_models`, the job script's default `OLLAMA_MODELS`. Scratch deletes files not
+  read in 30 days; re-pull with the batch job below if it disappears. To see what is there
+  without a server: `ls ~/scratch/ollama_models/manifests/registry.ollama.ai/library/*`.
 - **Ports:** `llm_study.sbatch` starts the server on a free port and points the client at it
   with `HMARKET_LLM_BASE_URL`. That variable only moves the transport, so config hashes and cache
   keys are unchanged.
-- **Check the model first:** before the first LLM study, check that the shared folder has the
-  model:
+- **Pulling a model:** compute nodes reach the Ollama registry, so pull from a small CPU job
+  (took 2 min for 4.7 GB):
 
   ```bash
-  ssh oscar 'module load ollama && OLLAMA_MODELS=/oscar/data/shared/ollama_models ollama list'
+  sbatch -p batch -c 2 --mem=4G -t 1:00:00 -J ollama-pull -o results/slurm/%x-%j.out --wrap \
+    'module load ollama; export OLLAMA_MODELS=$HOME/scratch/ollama_models OLLAMA_HOST=127.0.0.1:$((20000 + RANDOM % 20000)); ollama serve >/dev/null 2>&1 & sleep 5; ollama pull qwen2.5:7b-instruct; ollama list; kill %1'
   ```
+- **Timeouts:** a rerun of a timed-out LLM study needs `OVERWRITE=1`
+  (`sbatch --export=ALL,OVERWRITE=1 scripts/oscar/llm_study.sbatch ...`); finished calls replay
+  from `.llm_cache`.
 
-  The listing needs a running server. If it errors, run it inside
-  `interact -q gpu -g 1 -t 0:30:00` after starting `ollama serve &`.
-- **If the model is missing:** pull it into your own folder from a GPU interactive session:
+## 6. Runs
 
-  ```bash
-  export OLLAMA_MODELS=~/ollama_models
-  ollama serve &
-  ollama pull qwen2.5:7b-instruct
-  ```
+First session (2026-11-30): connection, setup, smoke (on `batch`, see section 4) and model pull
+all worked; fixes are in `llm_study.sbatch` (model folder, pinned module, `set -u`, 6 h,
+`OVERWRITE`) and the new `submit_all.sh`.
 
-  Then submit with `OLLAMA_MODELS=~/ollama_models sbatch --export=ALL ...`.
+**Submitted 2026-11-30 ~14:00 EST** with `submit_all.sh`:
 
-## 6. Runbook: first session after the account is approved
+| Job | Id | Depends on | Limit | Output | State (2026-11-30 13:56 EST) |
+|---|---|---|---|---|---|
+| ablation (6 rungs x 10 seeds) | 9807317 | none | 4 h | `results/ablation` | done, 56 s; pulled |
+| BC (buyer, ablation logs) | 9807318 | afterok ablation | 2 h | `results/train/bc` | done, 2.5 min |
+| PPO buyer_1m, seeds 0-4 | 9807319_[0-4] | afterok BC | 7 h | `results/train/buyer_1m/seed*` | started 13:54; expect ~18:20 |
+| sweep diffusion (20 x 3) | 9807320 | none | 3 h | `results/diffusion` | done, 70 s; pulled |
+| sweep facetious (20 x 3) | 9807321 | none | 3 h | `results/facetious` | done, 64 s; pulled |
+| sweep adversarial (20 x 3) | 9807322 | none | 3 h | `results/adversarial` | done, 51 s; pulled |
+| LLM study llm_small (qwen2.5:7b-instruct) | 9807323 | none | 6 h | `results/llm_small` | ~11 calls/min; expect ~14:30 |
 
-Status as of 2026-11-27: the account for `gyyang` is requested (Exploratory without PI) and not
-yet approved. Nothing has run on Oscar yet.
+CPU studies and sweeps take about a minute on 16 cores, so `study.sbatch`'s 4 h limit is far more
+than needed. BC: val_acc 0.874 vs majority baseline 0.876, so the BC init is no better than
+always predicting the most common action.
 
-0. **Connection:** the user runs `ssh -fN oscar` in their own terminal (password + Duo).
-   `ssh -O check oscar` should say `Master running`. If not, ask; don't retry blindly.
-1. **Setup:** run `scripts/oscar/sync.sh`, then `ssh oscar 'bash hai-multiagent/scripts/oscar/setup.sh'`.
-   - If `pip install --user uv` or uv's Python download fails, fall back to
-     `module load miniforge3/25.3.0-3` with a Python 3.13 conda env, then edit `setup.sh`.
-   - If home is near its 20 GB quota (`checkquota`), move `.venv` to scratch and symlink it.
-2. **Smoke on the debug queues.** Command-line flags override `#SBATCH`.
-   ```bash
-   ssh oscar 'cd hai-multiagent && sbatch -p debug -c 4 -t 0:20:00 -o results/slurm/%x-%j.out --wrap "source scripts/oscar/env.sh && pytest -q -m \"not slow\""'
-   ssh oscar 'cd hai-multiagent && sbatch -p debug -t 0:15:00 --array=0 scripts/oscar/train.sbatch oscar_smoke configs/train/buyer.yaml b00 2048'
-   ```
-   Expect about 350 passed, then `results/train/oscar_smoke/seed0/eval/eval_summary.json`.
-   Note the wall time per 2,048 PPO steps, to size the real runs.
-3. **Models:** in `interact -q gpu-debug -g 1 -t 0:20:00`, or the `gpu` queue, run
-   `module load ollama`, then `OLLAMA_MODELS=/oscar/data/shared/ollama_models ollama serve &`,
-   then `ollama list`. Record whether `qwen2.5:7b-instruct` is there, or the closest Qwen tag, in
-   CLAUDE.md (the Qwen line) and `docs/llm-setup.md`. If it's missing, pull it into
-   `~/scratch/ollama_models` (section 5).
-4. **Real runs.** Chain them with `--dependency=afterok:<id>`.
-   1. Ablation study (6 rungs x 10 seeds):
-      `sbatch scripts/oscar/study.sbatch configs/studies/ablation.yaml results/ablation`.
-   2. BC on the ablation logs (the `--wrap` command in section 4).
-   3. PPO, 5 seeds:
-      `sbatch scripts/oscar/train.sbatch buyer_1m configs/train/buyer.yaml b00 1000000 results/train/bc/model.zip`.
-      Set `-t` from the step-2 timing, plus about 50% headroom.
-   4. Focus sweeps, 20 points x 3 seeds each: `diffusion`, `facetious` and `adversarial` via
-      `--wrap` (section 4).
-   5. LLM study once step 3 is settled:
-      `sbatch scripts/oscar/llm_study.sbatch configs/studies/llm_small.yaml results/llm_small qwen2.5:7b-instruct`.
-5. **Afterwards:** run `scripts/oscar/pull.sh <subdir>` for each output. Put the numbers in
-   README "Where we are" and update CLAUDE.md Status. Fix anything in `scripts/oscar/` that broke
-   on the real cluster, and note it here.
+**Next session:**
+1. `ssh -fN oscar` (user), then `ssh oscar 'sacct -X -u $USER -S 2026-11-30 -o JobID,JobName,State,Elapsed'`.
+2. For each failure: read `results/slurm/<name>-<id>.out`, fix, re-sync, resubmit that job only.
+3. `scripts/oscar/pull.sh <subdir>` for each output above. Put the numbers in README "Where we
+   are" and update CLAUDE.md Status.
+4. To redo everything from scratch: `ssh oscar 'cd hai-multiagent && bash scripts/oscar/submit_all.sh'`.

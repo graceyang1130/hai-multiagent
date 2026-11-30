@@ -21,6 +21,11 @@ Defaults already point at `http://localhost:11434/v1`, so no config change is ne
 port, and sets `HMARKET_LLM_BASE_URL` (a transport-only override of `llm.base_url`: config
 hashes and cache keys keep the configured value). Details: `docs/oscar.md` section 5.
 
+Checked 2026-11-30: CCV's shared model folder has no `qwen2.5` instruct tags (only
+`qwen2.5-coder`, `qwen2.5vl`, `qwen3*`), so `qwen2.5:7b-instruct` (id `845dbda0ea48`, 4.7 GB)
+was pulled into `~/scratch/ollama_models`, which the job script uses by default. Module pinned:
+`ollama/0.32.14-etiz`.
+
 ## Other GPU machines: vLLM
 
 ```bash
