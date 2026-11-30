@@ -600,9 +600,20 @@ def test_advisor_deterministic(tmp_path):
     from hmarket.sim.config import load_config
     root = Path(__file__).resolve().parents[1]
     cfg = load_config(root / "configs/experiments/llm_small.yaml",
-                      {"n_ticks": 24, "buyers.personas": {"b00": "advisor"}})
-    logs = []
+                      {"n_ticks": 24, "buyers.personas": {"b00": "advisor", "b01": "default"}})
+    logs, clients = [], []
     for name in "ab":
-        d = run_simulation(cfg, tmp_path / name, llm_client=FakeLLMClient(['{"plan": "x"}']))
+        client = FakeLLMClient(['{"plan": "x"}'])
+        d = run_simulation(cfg, tmp_path / name, llm_client=client)
         logs.append((d / "events.jsonl").read_bytes())
+        clients.append(client)
     assert logs[0] == logs[1]
+    # The persona flag reaches the agent: b00's prompts carry the block, b01's never do.
+    for client in clients:
+        by_agent = {"b00": [], "b01": []}
+        for messages, _ in client.calls:
+            who = re.match(r"You are (b0[01]),", messages[0]["content"])
+            if who:
+                by_agent[who.group(1)].append("Reputation advisor" in _text(messages))
+        assert by_agent["b00"] and all(by_agent["b00"])
+        assert by_agent["b01"] and not any(by_agent["b01"])
