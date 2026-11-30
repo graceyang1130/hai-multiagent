@@ -62,8 +62,35 @@ worse than the lever buyer; the earlier "earns 0" result was the argmax-always-w
 - At the new defaults buyers end with ~3 of 100 cash (budget-bound), and sell-through barely
   changes with reputation (0.895 vs 0.890) while buyer surplus and top-seller share do respond.
 
-**Not done yet:** the full study runs (10 seeds), a trained learned agent worth comparing, and
-the LLM study at scale.
+**First Oscar results (2026-11-30, 200 seeds; `results/ablation_200/paired.csv`).** Same-seed
+differences between adjacent rungs, 95% CI; * = CI excludes 0. Lie labels follow R39.
+
+| Step | Buyer surplus | Seller profit | Belief error | Price-value corr |
+|---|---|---|---|---|
+| r1 -> r2 ratings | +21 [11, 31] * | -0.2 | -1.03 * | 0.00 |
+| r2 -> r3 gossip (truthful) | +2 | -0.2 | -0.07 * | 0.00 |
+| r3 -> r4 claims + lying | +153 [112, 195] * | -10.8 * | +0.23 * | 0.00 |
+| r4 -> r5 sabotage | +11 | -1.3 | +0.23 * | 0.00 |
+| r5 -> r6 seller adaptation | -168 [-203, -133] * | +18.0 * | +0.40 * | -0.10 * |
+
+- Information channels move beliefs a lot and welfare a little (ratings: belief error -1.03,
+  buyer surplus +21); sabotage worsens beliefs but not outcomes.
+- Seller adaptation is the largest welfare effect: it moves surplus from buyers to sellers and
+  makes prices less informative.
+- Lying helps buyers. r4 adds seller claims and lying together, but the diffusion sweep
+  (`results/diffusion_200`, 600 runs) isolates buyer truthfulness: the least truthful quartile
+  has buyer surplus 735 vs 566 for the most truthful, seller profit 126 vs 141, more purchases
+  (256 vs 243) and worse beliefs (2.19 vs 1.74). Untested hypothesis: truthful reports are about
+  quality, not value for money, so they herd budget-bound buyers onto high-priced sellers.
+- Network type barely matters for welfare (buyer surplus 628-658); complete graphs spread rumors
+  far wider (reach 0.89 vs 0.19-0.28).
+- The facetious sweep is random seller price noise (`lever_seller.py`), not messaging: downward
+  moves transfer surplus to buyers and upward ones to sellers.
+- LLM study (`results/llm_small`, 2 seeds, qwen2.5:7b-instruct Q4): runs end to end in 24 min,
+  too small for any comparison.
+
+**Not done yet:** split r4 into its parts (claims vs buyer lying vs seller lying), a trained
+learned agent worth comparing (PPO buyer_1m running), and the LLM study at scale.
 
 ## How a run works
 

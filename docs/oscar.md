@@ -161,6 +161,18 @@ CPU studies and sweeps take about a minute on 16 cores, so `study.sbatch`'s 4 h 
 than needed. BC: val_acc 0.874 vs majority baseline 0.876, so the BC init is no better than
 always predicting the most common action.
 
+**Submitted 2026-11-30 ~16:40 EST** (32 cores, 64 GB, 2 h each; R39 labels):
+
+| Job | Id | State | Output |
+|---|---|---|---|
+| ablation_200 (6 x 200) | 9811816 | done, 12 min; pulled | `results/ablation_200` |
+| diffusion_200 (200 x 3) | 9811817 | done, 8 min; pulled | `results/diffusion_200` |
+| facetious_200 (200 x 3) | 9811818 | done, 7 min; pulled | `results/facetious_200` |
+| adversarial_200 (200 x 3) | 9811819 | running at last check; pull next session | `results/adversarial_200` |
+
+Login node `login010` twice answered every command with `No user exists for uid 140626494` (CCV
+side). Fix: `ssh -O exit oscar; ssh -fN oscar` (user) to get a fresh session.
+
 **Next session:**
 1. `ssh -fN oscar` (user), then `ssh oscar 'sacct -X -u $USER -S 2026-11-30 -o JobID,JobName,State,Elapsed'`.
 2. For each failure: read `results/slurm/<name>-<id>.out`, fix, re-sync, resubmit that job only.

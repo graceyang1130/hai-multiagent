@@ -157,8 +157,8 @@ hmarket/                  the simulator package
 configs/base.yaml         default config (mirrors SimConfig(); calibrated defaults)
 configs/presets.yaml      seller/buyer presets (honest, build_then_milk, saboteur, ...)
 configs/benchmarks/       full_info, zero_intelligence, solo_bandit
-configs/sweeps/          example, diffusion, facetious, adversarial (LHS sweeps)
-configs/studies/         ablation (6 rungs), llm_small (run with study.py)
+configs/sweeps/          example, diffusion, facetious, adversarial (LHS sweeps; *_200 = 200 points)
+configs/studies/         ablation (6 rungs), ablation_200 (200 seeds), llm_small (run with study.py)
 configs/experiments/     llm_small.yaml (base config for the LLM study)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
@@ -211,3 +211,10 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   pulled to scratch). Fixes: `llm_study.sbatch` model folder, pinned module, `set -u`, 6 h,
   `OVERWRITE`. **Next session:** check jobs and pull results (`docs/oscar.md` section 6), then
   README numbers. The trust/reputation plan (above) is still not started.
+- 2026-11-30 (later): **Lie labels fixed (R39)**: faithful forwards had counted as lies (truthful
+  r3 lie_rate 0.38, now 0). Table adds `lie_rate_<kind>` and `paired.csv`. 200-seed ablation and
+  200-point sweeps ran on Oscar (~10 min each on 32 cores); findings in README "Where we are"
+  (ratings fix beliefs but barely welfare; seller adaptation is the biggest welfare effect; buyer
+  lying raises buyer surplus). `adversarial_200` (job 9811819) was still running when Oscar's
+  login node failed; pull it next session. **Next:** split r4 (claims vs buyer vs seller lying),
+  test the herding hypothesis, learned seller PPO, the trust/reputation plan.
