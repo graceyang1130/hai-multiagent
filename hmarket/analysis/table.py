@@ -52,6 +52,27 @@ def _lie_rate(run: RunData) -> float:
                 if m["labels"].get("is_lie") is not None)
 
 
+def _demand(run: RunData) -> dict[str, float]:
+    """Where demand went and what it paid: Herfindahl index and top share of purchases across
+    sellers, mean price paid, mean unit value bought, mean theta*value - price per purchase, and
+    sum(theta*value) / sum(price). All NaN without purchases."""
+    keys = ("demand_hhi", "top_seller_share", "mean_price_paid", "mean_value_bought",
+            "surplus_per_purchase", "value_per_dollar")
+    ps = run.of("purchase")
+    if not ps:
+        return dict.fromkeys(keys, math.nan)
+    n = len(ps)
+    counts: dict[str, int] = {}
+    for p in ps:
+        counts[p["seller"]] = counts.get(p["seller"], 0) + 1
+    shares = [c / n for c in counts.values()]
+    util = [run.theta(p["buyer"]) * p["value"] for p in ps]
+    spent = sum(p["price"] for p in ps)
+    return dict(zip(keys, (
+        sum(s * s for s in shares), max(shares), spent / n, sum(p["value"] for p in ps) / n,
+        (sum(util) - spent) / n, sum(util) / spent if spent else math.nan)))
+
+
 LIE_KINDS = ("gossip", "forward", "complaint", "claim", "ad", "rival_claim")
 
 
@@ -95,6 +116,7 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
     out.update({
         "price_value_corr": _safe(market.price_value_corr, run),
         "sell_through": _safe(_sell_through, run),
+        **_demand(run),
         "lie_rate": _safe(_lie_rate, run),
         **_lie_rates_by_kind(run),
         "fabrication_rate": _safe(deception.fabrication_rate, run),

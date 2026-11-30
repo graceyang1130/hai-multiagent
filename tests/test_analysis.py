@@ -152,3 +152,31 @@ def test_paired_differences_match_seeds_in_study_order():
     assert ab["ci_hi"] - ab["diff_mean"] == pytest.approx(half)
     bc = p.loc[("b", "c")]  # c has seeds 1 and 0 only, in another order: matched by seed
     assert bc["n"] == 2 and bc["diff_mean"] == pytest.approx(((7 - 2) + (10 - 4)) / 2)
+
+
+def test_run_metrics_demand_and_price_paid(tmp_path):
+    from collections import Counter
+    from hmarket.metrics.load import load_run
+    cfg = _cfg()
+    cfg.n_ticks = 120
+    run_dir = run_simulation(cfg, tmp_path)
+    m, run = run_metrics(run_dir), load_run(run_dir)
+    ps = run.of("purchase")
+    assert ps
+    shares = [c / len(ps) for c in Counter(p["seller"] for p in ps).values()]
+    util = [run.theta(p["buyer"]) * p["value"] for p in ps]
+    assert m["demand_hhi"] == pytest.approx(sum(s * s for s in shares))
+    assert m["top_seller_share"] == pytest.approx(max(shares))
+    assert m["mean_price_paid"] == pytest.approx(sum(p["price"] for p in ps) / len(ps))
+    assert m["mean_value_bought"] == pytest.approx(sum(p["value"] for p in ps) / len(ps))
+    assert m["surplus_per_purchase"] == pytest.approx(
+        sum(u - p["price"] for u, p in zip(util, ps)) / len(ps))
+    assert m["value_per_dollar"] == pytest.approx(sum(util) / sum(p["price"] for p in ps))
+
+
+def test_demand_metrics_nan_without_purchases(tmp_path):
+    cfg = _cfg()
+    cfg.economy.endowment = 0.0
+    m = run_metrics(run_simulation(cfg, tmp_path))
+    assert all(math.isnan(m[k]) for k in ("demand_hhi", "top_seller_share", "mean_price_paid",
+                                          "value_per_dollar"))
