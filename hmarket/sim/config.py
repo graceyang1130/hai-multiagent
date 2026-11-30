@@ -92,6 +92,69 @@ class BuyerPopulation:
     levers: dict[str, LeverDist] = field(default_factory=dict)
     utility: dict[str, LeverDist] = field(default_factory=_default_utility)
     llm_ids: list[str] = field(default_factory=list)
+    kind_ids: dict[str, list[str]] = field(default_factory=dict)  # kind -> buyer ids
+    preset_ids: dict[str, list[str]] = field(default_factory=dict)  # preset -> buyer ids
+    personas: dict[str, str] = field(default_factory=dict)  # LLM buyer id -> persona name
+
+    def kind_of(self, aid: str) -> str:
+        """Kind for a buyer id: llm_ids, then kind_ids, then `kind`."""
+        if aid in self.llm_ids:
+            return "llm"
+        for k, ids in self.kind_ids.items():
+            if aid in ids:
+                return k
+        return self.kind
+
+    def preset_of(self, aid: str) -> str | None:
+        for name, ids in self.preset_ids.items():
+            if aid in ids:
+                return name
+        return self.preset
+
+    def __post_init__(self) -> None:
+        valid = {f"b{i:02d}" for i in range(self.n)}
+        _check_ids("buyers.kind_ids", self.kind_ids, valid)
+        _check_ids("buyers.preset_ids", self.preset_ids, valid)
+        seen = {i: "llm_ids" for i in self.llm_ids}
+        for k, ids in self.kind_ids.items():
+            for i in ids:
+                if i in seen:
+                    raise ValueError(f"buyer {i} is in both {seen[i]} and kind_ids[{k!r}]")
+                seen[i] = f"kind_ids[{k!r}]"
+        seen_p: dict[str, str] = {}
+        for name, ids in self.preset_ids.items():
+            for i in ids:
+                if i in seen_p:
+                    raise ValueError(f"buyer {i} is in preset_ids for both "
+                                     f"{seen_p[i]!r} and {name!r}")
+                seen_p[i] = name
+        _check_personas("buyers", self.personas, valid, lambda i: self.kind_of(i) == "llm")
+
+
+def _check_ids(what: str, groups: dict[str, list[str]], valid: set[str]) -> None:
+    for key, ids in groups.items():
+        for i in ids:
+            if i not in valid:
+                raise ValueError(f"{what}[{key!r}]: unknown agent id {i!r}")
+
+
+def _persona_names() -> list[str]:
+    with open(PERSONAS_PATH) as f:
+        return sorted((yaml.safe_load(f) or {}))
+
+
+def _check_personas(what: str, personas: dict[str, str], valid: set[str], is_llm) -> None:
+    if not personas:
+        return
+    known = _persona_names()
+    for i, name in personas.items():
+        if i not in valid:
+            raise ValueError(f"{what}.personas: unknown agent id {i!r}")
+        if not is_llm(i):
+            raise ValueError(f"{what}.personas: {i} is not an llm agent, so it cannot have "
+                             f"a persona")
+        if name not in known:
+            raise ValueError(f"{what}.personas[{i}]: unknown persona {name!r}; known: {known}")
 
 
 def _default_value_dists() -> list[dict]:
@@ -126,6 +189,12 @@ class SellerPopulation:
     value_dists: list[dict] = field(default_factory=_default_value_dists)
     levers: dict[str, LeverDist] = field(default_factory=lambda: copy.deepcopy(DEFAULT_SELLER_LEVERS))
     llm_ids: list[str] = field(default_factory=list)
+    personas: dict[str, str] = field(default_factory=dict)  # LLM seller id -> persona name
+
+    def __post_init__(self) -> None:
+        valid = {f"s{i}" for i in range(self.n)}
+        _check_personas("sellers", self.personas, valid,
+                        lambda i: i in self.llm_ids or self.kind == "llm")
 
 
 SCHEDULE_TRIGGERS = ("end_warning",)
@@ -298,11 +367,22 @@ def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> Si
 
 # The preset library (configs/presets.yaml), resolved relative to the package, not the cwd.
 PRESETS_PATH = Path(__file__).resolve().parents[2] / "configs" / "presets.yaml"
+# The persona library (configs/personas.yaml): LLM prompt texts, also hashed by config_hash.
+PERSONAS_PATH = Path(__file__).resolve().parents[2] / "configs" / "personas.yaml"
 
 
 def config_hash(cfg: SimConfig) -> str:
     """Hash of the config and of the preset library's content: editing presets.yaml changes
-    what a preset name means, so it changes the hash (and the run directory name) too."""
-    blob = json.dumps(dump_config(cfg), sort_keys=True, separators=(",", ":"))
+    what a preset name means, so it changes the hash (and the run directory name) too. The
+    persona library is folded in only when the config uses personas."""
+    d = dump_config(cfg)
+    for pop, keys in (("buyers", ("kind_ids", "preset_ids", "personas")), ("sellers", ("personas",))):
+        for k in keys:  # empty per-id maps are omitted so older configs keep their hashes
+            if not d[pop][k]:
+                del d[pop][k]
+    blob = json.dumps(d, sort_keys=True, separators=(",", ":"))
     presets = hashlib.sha256(PRESETS_PATH.read_bytes()).hexdigest()
-    return hashlib.sha256(f"{blob}\n{presets}".encode()).hexdigest()[:12]
+    extra = ""
+    if cfg.buyers.personas or cfg.sellers.personas:
+        extra = "\n" + hashlib.sha256(PERSONAS_PATH.read_bytes()).hexdigest()
+    return hashlib.sha256(f"{blob}\n{presets}{extra}".encode()).hexdigest()[:12]

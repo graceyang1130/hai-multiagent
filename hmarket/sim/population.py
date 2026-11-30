@@ -79,6 +79,7 @@ class AgentSpec:
     value_dist: dict | None = None
     value_mean: float | None = None
     cost: float | None = None
+    persona: str | None = None  # persona name (LLM agents)
 
 
 def _draw(dist: LeverDist, rng: np.random.Generator, lo: float, hi: float) -> float:
@@ -122,10 +123,18 @@ def load_presets(path: str | Path | None = None) -> dict[str, dict]:
         return yaml.safe_load(f) or {}
 
 
+def load_personas(path: str | Path | None = None) -> dict[str, dict]:
+    """The persona library (default: `config.PERSONAS_PATH`): {name: {"text", "advisor"}}."""
+    with open(path if path is not None else _config.PERSONAS_PATH) as f:
+        raw = yaml.safe_load(f) or {}
+    return {n: {"text": str(e.get("text", "")).strip(), "advisor": bool(e.get("advisor", False))}
+            for n, e in raw.items()}
+
+
 def used_presets(cfg: SimConfig) -> dict[str, dict]:
     """{name: preset dict} of the presets this config's populations use."""
     presets = load_presets()
-    names = [cfg.buyers.preset, *cfg.sellers.presets[:cfg.sellers.n]]
+    names = [cfg.buyers.preset, *cfg.buyers.preset_ids, *cfg.sellers.presets[:cfg.sellers.n]]
     return {n: presets[n] for n in sorted({n for n in names if n})}
 
 
@@ -142,13 +151,14 @@ def build_population(cfg: SimConfig, rng: np.random.Generator) -> list[AgentSpec
     specs: list[AgentSpec] = []
 
     b = cfg.buyers
-    bpreset = presets[b.preset] if b.preset else None
     for i in range(b.n):
         aid = f"b{i:02d}"
-        levers = sample_levers("buyer", b.levers, bpreset, rng)
+        pname = b.preset_of(aid)
+        levers = sample_levers("buyer", b.levers, presets[pname] if pname else None, rng)
         util = _sample_utility(b.utility, rng)
         specs.append(AgentSpec(
-            aid, "buyer", "llm" if aid in b.llm_ids else b.kind, levers, b.preset, utility=util,
+            aid, "buyer", b.kind_of(aid), levers, pname, utility=util,
+            persona=b.personas.get(aid),
         ))
 
     s = cfg.sellers
@@ -162,6 +172,7 @@ def build_population(cfg: SimConfig, rng: np.random.Generator) -> list[AgentSpec
         specs.append(AgentSpec(
             aid, "seller", "llm" if aid in s.llm_ids else s.kind, levers, pname,
             value_dist=vd, value_mean=mean, cost=cfg.economy.cost_ratio * mean,
+            persona=s.personas.get(aid),
         ))
     return specs
 

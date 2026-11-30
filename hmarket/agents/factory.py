@@ -7,7 +7,7 @@ from hmarket.agents.base import Agent, NullAgent
 from hmarket.agents.lever_buyer import LeverBuyer
 from hmarket.agents.lever_seller import LeverSeller
 from hmarket.sim.config import SimConfig
-from hmarket.sim.population import AgentSpec
+from hmarket.sim.population import AgentSpec, load_personas
 from hmarket.wrappers.llm_agent import LLMAgent
 
 
@@ -24,7 +24,8 @@ def make_agent(spec: AgentSpec, rng: np.random.Generator, cfg: SimConfig, llm_cl
     if spec.kind == "llm":
         if llm_client is None:
             raise ValueError(f"{spec.agent_id} is an llm agent but no llm_client was given")
-        return LLMAgent(spec, rng, llm_client, value_range=eco.value_range,
+        persona = load_personas()[spec.persona]["text"] if spec.persona else ""
+        return LLMAgent(spec, rng, llm_client, persona=persona, value_range=eco.value_range,
                         channels=cfg.channels, end_warning_minutes=cfg.end_warning_minutes,
                         money_risk_aversion=eco.money_risk_aversion, endowment=eco.endowment)
     if spec.kind != "lever":
