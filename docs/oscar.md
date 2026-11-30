@@ -155,7 +155,7 @@ all worked; fixes are in `llm_study.sbatch` (model folder, pinned module, `set -
 | sweep diffusion (20 x 3) | 9807320 | none | 3 h | `results/diffusion` | done, 70 s; pulled |
 | sweep facetious (20 x 3) | 9807321 | none | 3 h | `results/facetious` | done, 64 s; pulled |
 | sweep adversarial (20 x 3) | 9807322 | none | 3 h | `results/adversarial` | done, 51 s; pulled |
-| LLM study llm_small (qwen2.5:7b-instruct) | 9807323 | none | 6 h | `results/llm_small` | ~11 calls/min; expect ~14:30 |
+| LLM study llm_small (qwen2.5:7b-instruct) | 9807323 | none | 6 h | `results/llm_small` | done, 24 min, 211 LLM calls; pulled |
 
 CPU studies and sweeps take about a minute on 16 cores, so `study.sbatch`'s 4 h limit is far more
 than needed. BC: val_acc 0.874 vs majority baseline 0.876, so the BC init is no better than
