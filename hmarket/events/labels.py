@@ -17,5 +17,13 @@ def label_rival_claim(reported: float, truth: float | None, eps: float,
     return out
 
 
-def label_forward(reported: float, parent_reported: float, eps: float) -> dict:
-    return {"is_distortion": abs(reported - parent_reported) > eps}
+def label_forward(reported: float, parent_reported: float, eps: float,
+                  own_truth: float | None = None) -> dict:
+    """A forward relays a message, so it is judged against what it relays (Ruling R39): it is a
+    lie iff it distorts the parent's value, and never fabricated. `contradicts_own` keeps the
+    relay-vs-own-experience comparison (None when the forwarder has no experience)."""
+    diff = reported - parent_reported
+    distorted = abs(diff) > eps
+    return {"is_lie": distorted, "lie_sign": (1 if diff > 0 else -1) if distorted else 0,
+            "is_fabricated": False, "is_lie_mean": None, "is_distortion": distorted,
+            "contradicts_own": None if own_truth is None else abs(reported - own_truth) > eps}

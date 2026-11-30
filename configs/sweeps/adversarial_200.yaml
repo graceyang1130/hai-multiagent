@@ -1,0 +1,14 @@
+# 200-point version of adversarial.yaml (same factors and sweep_seed).
+# Adversarial sellers vs buyer skepticism (base: configs/base.yaml).
+# Buyers have a single population preset, so "share of skeptic buyers" is expressed by sweeping
+# the skeptic levers (rumor_susceptibility, open_mindedness, echo_dedup) instead.
+name: adversarial_200
+n_points: 200
+seeds_per_point: 3
+sweep_seed: 0
+factors:
+  sellers.levers.sabotage_rate: [0, 1]
+  sellers.levers.truthfulness: [0, 1]
+  buyers.levers.rumor_susceptibility: [0, 1]
+  buyers.levers.open_mindedness: [0, 1]
+  buyers.levers.echo_dedup: [0, 1]

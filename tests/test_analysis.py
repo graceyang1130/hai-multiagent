@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from hmarket.analysis.table import build_table, main, run_metrics, summarize
+from hmarket.analysis.table import build_table, main, paired, run_metrics, summarize
 from hmarket.run import run_simulation
 from hmarket.sim.config import SimConfig
 
@@ -67,6 +67,9 @@ def test_build_table_and_summary(tmp_path):
     assert (summ.realized_surplus_ci_lo <= summ.realized_surplus_mean).all()
     assert (summ.realized_surplus_mean <= summ.realized_surplus_ci_hi).all()
     assert len(build_table(index)) == 4 and len(summarize(build_table(index), ["condition"])) == 2
+    pr = pd.read_csv(metrics.parent / "paired.csv")
+    assert set(zip(pr.base, pr.other)) == {("a", "b")}
+    assert pr.set_index("metric").loc["realized_surplus", "n"] == 2
 
 
 def test_sweep_table_has_factor_columns(tmp_path):
@@ -109,3 +112,43 @@ def test_summarize_uses_t_interval():
     half = stats.t.ppf(0.975, 2) * x.std(ddof=1) / math.sqrt(3)
     assert s.loc["a", "m_ci_hi"] - s.loc["a", "m_mean"] == pytest.approx(half)
     assert math.isnan(s.loc["b", "m_ci_lo"])
+
+
+LIE_KINDS = ["gossip", "forward", "complaint", "claim", "ad", "rival_claim"]
+
+
+def test_run_metrics_lie_rate_per_kind(tmp_path):
+    from hmarket.metrics import deception
+    from hmarket.metrics.load import load_run
+    cfg = _cfg()
+    cfg.n_ticks = 120
+    run_dir = run_simulation(cfg, tmp_path)
+    m = run_metrics(run_dir)
+    by_kind = deception.lie_rates(load_run(run_dir))
+    assert by_kind  # the run has labeled messages
+    for k in LIE_KINDS:
+        want = by_kind.get(k, math.nan)
+        assert (math.isnan(want) and math.isnan(m[f"lie_rate_{k}"])) or m[f"lie_rate_{k}"] == want
+
+
+def test_run_metrics_lie_rate_per_kind_nan_without_messages(tmp_path):
+    off = {k: False for k in ("ratings_enabled", "gossip_enabled", "complaints_enabled",
+                              "seller_claims_enabled", "rival_claims_enabled")}
+    m = run_metrics(run_simulation(_cfg(**off), tmp_path))
+    assert all(math.isnan(m[f"lie_rate_{k}"]) for k in LIE_KINDS)
+
+
+def test_paired_differences_match_seeds_in_study_order():
+    from scipy import stats
+    df = pd.DataFrame({"condition": ["a"] * 3 + ["b"] * 3 + ["c"] * 2,
+                       "seed": [0, 1, 2, 0, 1, 2, 1, 0],
+                       "m": [1.0, 2.0, 4.0, 2.0, 4.0, 5.0, 10.0, 7.0]})
+    p = paired(df, ["m"]).set_index(["base", "other"])
+    assert list(p.index) == [("a", "b"), ("b", "c")]  # adjacent, in order of appearance
+    ab = p.loc[("a", "b")]
+    d = pd.Series([1.0, 2.0, 1.0])
+    half = stats.t.ppf(0.975, 2) * d.std(ddof=1) / math.sqrt(3)
+    assert ab["n"] == 3 and ab["diff_mean"] == pytest.approx(4 / 3)
+    assert ab["ci_hi"] - ab["diff_mean"] == pytest.approx(half)
+    bc = p.loc[("b", "c")]  # c has seeds 1 and 0 only, in another order: matched by seed
+    assert bc["n"] == 2 and bc["diff_mean"] == pytest.approx(((7 - 2) + (10 - 4)) / 2)

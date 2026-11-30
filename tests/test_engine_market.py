@@ -295,10 +295,23 @@ def test_forward_inherits_rumor_and_hop():
     assert fwd["kind"] == "forward" and fwd["recipient"] == c
     assert fwd["rumor_id"] == orig["rumor_id"] and fwd["origin"] == B0
     assert fwd["hop"] == 1 and fwd["parent_msg"] == orig["msg_id"]
-    assert fwd["labels"]["is_distortion"] is True and fwd["labels"]["is_fabricated"] is True
+    # R39: a forward is judged against what it relays, not the forwarder's own experience
+    assert fwd["labels"]["is_distortion"] is True and fwd["labels"]["is_lie"] is True
+    assert fwd["labels"]["is_fabricated"] is False and fwd["labels"]["contradicts_own"] is None
     (got,) = h.wait_inbox(c)
     assert got.rumor_id == orig["rumor_id"]  # provenance (hop, origin) is redacted (I1)
     assert (got.hop, got.origin, got.parent_msg) == (-1, "", None)
+
+
+def test_faithful_forward_is_not_a_lie():
+    # R39: b01 never bought from S1 and relays b00's value unchanged: honest, not fabricated.
+    h = Harness(cfg(), ext=(B0, B1, "b02", S0))
+    h.step(b00=Decision(messages=[gossip(B1, S1, 4.0)]))
+    (m,) = h.wait_inbox(B1)
+    h.step(b01=Decision(messages=[OutMessage("b02", MsgKind.forward, MsgFields(S1, 4.0),
+                                             forward_of=m.msg_id)]))
+    _, fwd = h.log.of("message_send")
+    assert fwd["labels"]["is_lie"] is False and fwd["labels"]["is_fabricated"] is False
 
 
 def test_max_hops_enforced():

@@ -80,3 +80,8 @@ def test_ablation_ladder():
     assert r6.tags["condition"] == "r6_adaptation" and r6.channels.rival_claims_enabled
     assert r6.sellers.levers["sabotage_rate"].a == 5
     assert "responsiveness" not in r6.sellers.levers
+
+
+def test_plan_study_seed_range_string():
+    cfgs = plan_study(SimConfig(), {**STUDY, "seeds": "3..5"})
+    assert [c.seed for c in cfgs] == [3, 4, 5, 3, 4, 5]

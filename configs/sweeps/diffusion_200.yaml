@@ -1,0 +1,16 @@
+# 200-point version of diffusion.yaml (same factors and sweep_seed).
+# Information diffusion vs network structure and buyer gossip behavior (base: configs/base.yaml).
+# network.params is a one-value categorical factor so every network type gets the parameters it
+# reads (all builders use p.get, so the extra keys are harmless); sbm needs p_in/p_out.
+name: diffusion_200
+n_points: 200
+seeds_per_point: 3
+sweep_seed: 0
+factors:
+  network.type: [complete, ring, watts_strogatz, barabasi_albert, sbm]
+  network.params: [{k: 4, p: 0.1, p_in: 0.3, p_out: 0.02}]
+  buyers.levers.gossip_rate: [0, 1]
+  buyers.levers.forward_rate: [0, 1]
+  buyers.levers.truthfulness: [0, 1]
+heldout:
+  - network.type: sbm

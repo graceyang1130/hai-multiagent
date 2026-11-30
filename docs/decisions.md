@@ -122,6 +122,14 @@ Originally listed here as deliberately not fixed:
   (`rumor_susceptibility`, `open_mindedness`, `echo_dedup`) instead. *Cost if wrong:* it varies
   how skeptical every buyer is, not how many buyers are skeptical; mixed populations need new
   config support.
+- **R39.** (2026-11-30) A forward is labeled against the value it relays, not the forwarder's
+  own experience: `is_lie` = distortion of the parent's value (`lie_sign` its direction),
+  `is_fabricated` False, `is_lie_mean` None; `contradicts_own` keeps the old relay-vs-own check.
+  Before this, faithful forwards counted as lies (74-78% of forwards in truthful r3 runs, making
+  r3's lie_rate 0.38) or as fabricated. Runs before 2026-11-30 have inflated `lie_rate` and
+  `fabrication_rate`. The table now also writes `lie_rate_<kind>` and, for studies, `paired.csv`
+  (same-seed differences between adjacent conditions). *Cost if wrong:* knowingly relaying a
+  claim you believe false is not counted as a lie; use `contradicts_own` for that.
 
 ## Parked minor issues (final review)
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.

@@ -841,15 +841,14 @@ class Engine:
     def _labels(self, aid: str, kind: MsgKind, fields: MsgFields, parent: Message | None) -> dict:
         """Reports are labeled against the sender's truth (see `_truth`); rival claims, and ads
         about anyone but the sender (rival claims under another kind), also get is_sabotage;
-        forwards also get is_distortion against the parent's value."""
+        forwards are judged against the parent's value (Ruling R39, `label_forward`)."""
         eps = self.cfg.eps_lie
         truth = self._truth(aid, fields.about)
         if kind == MsgKind.rival_claim or (kind == MsgKind.ad and fields.about != aid):
             return label_rival_claim(fields.value, truth, eps, fields.about, aid)
-        labels = self._report_labels(aid, fields.about, fields.value)
         if parent is not None:
-            labels.update(label_forward(fields.value, parent.fields.value, eps))
-        return labels
+            return label_forward(fields.value, parent.fields.value, eps, own_truth=truth)
+        return self._report_labels(aid, fields.about, fields.value)
 
     def _truth(self, aid: str, about: str) -> float | None:
         """What `aid` knows about seller `about`. Sellers know every seller's true value mean.

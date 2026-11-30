@@ -3,7 +3,8 @@
 `python -m hmarket.analysis.table --index PATH [--out DIR]` writes `metrics.csv` (one row per
 run: the index columns, sweep factor columns `f:<path>` when `sweep.yaml` is next to the
 index, and `run_metrics`) and `summary.csv` (mean and t-based 95% CI per condition,
-or per point when there is no `condition` column).
+or per point when there is no `condition` column). Studies also get `paired.csv`: same-seed
+differences between adjacent conditions (`paired`).
 """
 from __future__ import annotations
 
@@ -51,6 +52,18 @@ def _lie_rate(run: RunData) -> float:
                 if m["labels"].get("is_lie") is not None)
 
 
+LIE_KINDS = ("gossip", "forward", "complaint", "claim", "ad", "rival_claim")
+
+
+def _lie_rates_by_kind(run: RunData) -> dict[str, float]:
+    """`lie_rate_<kind>` for each kind in LIE_KINDS (NaN when the run has none of that kind)."""
+    try:
+        rates = deception.lie_rates(run)
+    except Exception:
+        rates = {}
+    return {f"lie_rate_{k}": float(rates.get(k, math.nan)) for k in LIE_KINDS}
+
+
 def _seller_msg_share(run: RunData) -> float:
     buyers, sellers = set(run.buyers), set(run.sellers)
     to_buyers = [m for m in run.of("message_send") if m["recipient"] in buyers]
@@ -83,6 +96,7 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
         "price_value_corr": _safe(market.price_value_corr, run),
         "sell_through": _safe(_sell_through, run),
         "lie_rate": _safe(_lie_rate, run),
+        **_lie_rates_by_kind(run),
         "fabrication_rate": _safe(deception.fabrication_rate, run),
         "sabotage_rate": _safe(deception.sabotage_rate, run),
         "reputation_accuracy": _safe(trust.reputation_accuracy, run),
@@ -158,6 +172,26 @@ def summarize(df: pd.DataFrame, by: list[str] | None = None) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def paired(df: pd.DataFrame, metrics: list[str] | None = None) -> pd.DataFrame:
+    """Same-seed differences between adjacent conditions (in order of first appearance, i.e. study
+    order): one row per (base, other, metric) with `n` matched seeds, `diff_mean` (other - base)
+    and a t-based 95% CI. Pairing by seed removes the seed-level variance that conditions share."""
+    metrics = metrics or [m for m in (df.attrs.get("metrics") or []) if m in df.columns]
+    conds = list(dict.fromkeys(df["condition"]))
+    wide = {c: g.drop_duplicates("seed").set_index("seed") for c, g in df.groupby("condition")}
+    rows = []
+    for base, other in zip(conds, conds[1:]):
+        for m in metrics:
+            d = (wide[other][m] - wide[base][m]).dropna().to_numpy(dtype=float)
+            mu = float(d.mean()) if len(d) else math.nan
+            half = (stats.t.ppf(0.975, len(d) - 1) * d.std(ddof=1) / math.sqrt(len(d))
+                    if len(d) > 1 else math.nan)
+            rows.append({"base": base, "other": other, "metric": m, "n": len(d),
+                         "diff_mean": mu, "ci_lo": mu - half, "ci_hi": mu + half})
+    return pd.DataFrame(rows, columns=["base", "other", "metric", "n", "diff_mean", "ci_lo",
+                                       "ci_hi"])
+
+
 def main(argv: list[str] | None = None) -> Path:
     ap = argparse.ArgumentParser(description="Write metrics.csv and summary.csv for an index.csv.")
     ap.add_argument("--index", type=Path, required=True)
@@ -168,6 +202,8 @@ def main(argv: list[str] | None = None) -> Path:
     df = build_table(args.index)
     df.to_csv(out / "metrics.csv", index=False)
     summarize(df).to_csv(out / "summary.csv", index=False)
+    if "condition" in df.columns and "seed" in df.columns:
+        paired(df).to_csv(out / "paired.csv", index=False)
     return out / "metrics.csv"
 
 

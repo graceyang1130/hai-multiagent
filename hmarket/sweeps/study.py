@@ -5,7 +5,7 @@
 
 Study YAML fields:
 - `name`: value of the `study` tag.
-- `seeds`: seeds run under every condition.
+- `seeds`: seeds run under every condition: a list, or a range string `"0..199"` (inclusive).
 - `conditions: {cname: {dotted.path: value}}`: overrides applied to the base config, in file order.
   A path must exist in the config (every prefix a dict, the last key present), except under the
   open dicts `levers`, `utility`, `params` and `tags`, where new keys are allowed.
@@ -40,6 +40,10 @@ def _check_path(d: dict, path: str) -> None:
 def plan_study(base: SimConfig, study: dict) -> list[SimConfig]:
     """One config per (condition, seed), conditions in file order."""
     name = str(study["name"])
+    seeds = study["seeds"]
+    if isinstance(seeds, str):  # "lo..hi", inclusive (as `evaluate --seeds`)
+        lo, hi = seeds.split("..", 1)
+        seeds = range(int(lo), int(hi) + 1)
     cfgs = []
     for cname, overrides in (study.get("conditions") or {}).items():
         d = dump_config(base)
@@ -47,7 +51,7 @@ def plan_study(base: SimConfig, study: dict) -> list[SimConfig]:
             _check_path(d, path)
             _set_dotted(d, path, value)
         d["tags"] = {**base.tags, "study": name, "condition": str(cname)}
-        for seed in study["seeds"]:
+        for seed in seeds:
             d["seed"] = int(seed)
             cfgs.append(config_from_dict(d))
     return cfgs
