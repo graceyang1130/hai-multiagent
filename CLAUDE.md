@@ -136,6 +136,8 @@ docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design 
 docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
 docs/superpowers/specs/2026-11-27-experiment-readiness-design.md   experiment-readiness design (settled decisions, studies, training)
 docs/superpowers/plans/2026-11-27-experiment-readiness.md   experiment-readiness plan (Tasks 1-11, done)
+docs/superpowers/specs/2026-11-29-trust-reputation-design.md   trust/reputation studies design (Q1-Q4, agents, metrics)
+docs/superpowers/plans/2026-11-29-trust-reputation.md   trust/reputation plan (Tasks 1-8, approved, not started)
 hmarket/                  the simulator package
   run.py                  run one config: python -m hmarket.run --config ... --out ...
   sim/                    config, engine (clock/wakes/delivery/schedules), world, network,
@@ -196,3 +198,10 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   for studies, PPO arrays and LLM studies. Account `gyyang` requested 2026-11-27 (Exploratory,
   no PI); nothing has run on Oscar yet. **Next session: follow `docs/oscar.md` section 6
   (runbook)** once the user has opened the connection with `ssh -fN oscar`.
+- 2026-11-30: **Trust and reputation plan approved, not started.** Focus: trust and reputation; the
+  takeaway comes from the runs. Design `docs/superpowers/specs/2026-11-29-trust-reputation-design.md`,
+  plan `docs/superpowers/plans/2026-11-29-trust-reputation.md` (8 tasks: per-id populations and
+  personas, Tran & Cohen buyer, trust metrics, grid studies, LLM advisor, study configs + local
+  runs, figures, docs). **Execute with superpowers:subagent-driven-development** (fresh
+  implementer + reviewer per task, final whole-branch review). Independent of Oscar: Tasks 1-7
+  run on the laptop; the 7B LLM and PPO trust runs go to Oscar afterwards.
