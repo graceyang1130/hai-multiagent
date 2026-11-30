@@ -17,13 +17,13 @@ def _cfg(buyers=None, sellers=None):
 
 
 def test_kind_and_preset_ids_assign_per_buyer():
-    cfg = _cfg({"kind_ids": {"lever": ["b00"]}, "preset_ids": {"skeptic": ["b01", "b02"]}})
+    cfg = _cfg({"kind_ids": {"tran_cohen": ["b00"]}, "preset_ids": {"skeptic": ["b01", "b02"]}})
     specs = {s.agent_id: s for s in build_population(cfg, np.random.default_rng(0))}
     for i in ("b01", "b02"):
         assert specs[i].preset == "skeptic"
         assert specs[i].levers["claim_reliance"] == 0.1
     assert specs["b03"].preset is None
-    assert specs["b00"].kind == "lever"
+    assert specs["b00"].kind == "tran_cohen"
     assert "skeptic" in used_presets(cfg)
 
 
