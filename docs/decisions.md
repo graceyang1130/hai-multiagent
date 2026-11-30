@@ -130,6 +130,12 @@ Originally listed here as deliberately not fixed:
   `fabrication_rate`. The table now also writes `lie_rate_<kind>` and, for studies, `paired.csv`
   (same-seed differences between adjacent conditions). *Cost if wrong:* knowingly relaying a
   claim you believe false is not counted as a lie; use `contradicts_own` for that.
+- **R40.** (2026-11-30) The engine logs one `agent_final{agent, summary}` per agent that has
+  `final_summary()` (lever and Tran & Cohen buyers), in agent-id order just before `run_end`.
+  This changes the log bytes of every config: runs before this date do not compare byte-for-byte
+  (same config and seed are still identical after it). Lever buyers' summary carries final
+  beliefs and `trust` per source with evidence; `source_trust_accuracy` reads it. *Cost if
+  wrong:* old run directories need a re-run to get trust metrics.
 
 ## Parked minor issues (final review)
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.

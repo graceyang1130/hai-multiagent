@@ -95,6 +95,22 @@ def _rumor_mean(run: RunData, col: str) -> float:
     return float(diffusion.rumor_stats(run)[col].mean())  # NaN (no warning) when empty
 
 
+def _reliance(run: RunData) -> dict[str, float]:
+    try:
+        w = trust.reliance_weights(run)
+    except Exception:
+        w = {}
+    return {f"reliance_{name}": _safe(lambda k=key: w[k])
+            for name, key in (("board", "board_mean"), ("gossip", "gossip"), ("claim", "claim"))}
+
+
+def _surplus_by_type(run: RunData) -> dict[str, float]:
+    try:
+        return {f"surplus_{t}": float(v) for t, v in trust.surplus_by_type(run).items()}
+    except Exception:
+        return {}
+
+
 def _usage(run_dir: Path, key: str) -> float:
     return float(json.loads((run_dir / "llm_usage.json").read_text())[key])
 
@@ -123,6 +139,12 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
         "sabotage_rate": _safe(deception.sabotage_rate, run),
         "reputation_accuracy": _safe(trust.reputation_accuracy, run),
         "belief_calibration": _safe(trust.belief_calibration, run),
+        "dishonest_purchase_share": _safe(trust.dishonest_purchase_share, run),
+        "dishonest_profit_share": _safe(trust.dishonest_profit_share, run),
+        "milk_exposure": _safe(trust.milk_exposure, run),
+        "source_trust_accuracy": _safe(trust.source_trust_accuracy, run),
+        **_reliance(run),
+        **_surplus_by_type(run),
         "rumor_reach_mean": _safe(_rumor_mean, run, "reach"),
         "rumor_t50_mean": _safe(_rumor_mean, run, "t50"),
         "rumor_depth_mean": _safe(_rumor_mean, run, "depth"),

@@ -80,3 +80,92 @@ def reliance_weights(run: RunData) -> dict[str, float]:
         return {k: math.nan for k in REL_FEATURES}
     coef, *_ = np.linalg.lstsq(np.array(X), np.array(y), rcond=None)
     return dict(zip(REL_FEATURES, map(float, coef)))
+
+
+DISHONEST_PRESETS = ("build_then_milk", "always_cheat", "shader", "saboteur")
+MILK_PRESET = "build_then_milk"
+
+
+def _dishonest_sellers(run: RunData) -> set[str]:
+    return {s for s in run.sellers if run.agents[s].get("preset") in DISHONEST_PRESETS}
+
+
+def dishonest_purchase_share(run: RunData) -> float:
+    """Share of purchases from sellers with a dishonest preset. NaN with no such sellers
+    or no purchases."""
+    bad = _dishonest_sellers(run)
+    ps = run.of("purchase")
+    if not bad or not ps:
+        return math.nan
+    return sum(p["seller"] in bad for p in ps) / len(ps)
+
+
+def dishonest_profit_share(run: RunData) -> float:
+    """Share of seller profit (price - cost) going to dishonest-preset sellers. NaN with no such
+    sellers or zero total profit."""
+    bad = _dishonest_sellers(run)
+    ps = run.of("purchase")
+    total = sum(p["price"] - p["cost"] for p in ps)
+    if not bad or not ps or total == 0:
+        return math.nan
+    return sum(p["price"] - p["cost"] for p in ps if p["seller"] in bad) / total
+
+
+def milk_exposure(run: RunData) -> float:
+    """Among purchases at or after the earliest `preset:build_then_milk` schedule tick, the share
+    from build_then_milk sellers. NaN with no such schedule or no purchases after it."""
+    ticks = []
+    for s in run.config.get("schedules") or []:
+        if s.get("target") == f"preset:{MILK_PRESET}" and s.get("at_tick") is not None:
+            ticks.append(int(s["at_tick"]))
+    if not ticks:
+        return math.nan
+    after = [p for p in run.of("purchase") if p["tick"] >= min(ticks)]
+    if not after:
+        return math.nan
+    return sum(run.agents[p["seller"]].get("preset") == MILK_PRESET for p in after) / len(after)
+
+
+def source_trust_accuracy(run: RunData) -> float:
+    """Pearson correlation of final trust (from `agent_final`) and source truth rate (1 - mean
+    is_lie over the source's labelled messages), pooled over (buyer, source) pairs where the
+    source sent that buyer at least one labelled message. NaN with fewer than 2 pairs or no
+    variance."""
+    lies: dict[str, list[float]] = defaultdict(list)
+    heard: dict[str, set[str]] = defaultdict(set)  # buyer -> sources that sent it a labelled msg
+    for m in run.of("message_send"):
+        lie = (m.get("labels") or {}).get("is_lie")
+        if lie is None:
+            continue
+        lies[m["sender"]].append(float(lie))
+        heard[m["recipient"]].add(m["sender"])
+    xs, ys = [], []
+    for e in run.of("agent_final"):
+        for src, tr in (e["summary"].get("trust") or {}).items():
+            if src in heard[e["agent"]]:
+                xs.append(float(tr))
+                ys.append(1.0 - mean(lies[src]))
+    if len(xs) < 2 or np.std(xs) == 0 or np.std(ys) == 0:
+        return math.nan
+    return float(np.corrcoef(xs, ys)[0, 1])
+
+
+def _buyer_type(spec: dict) -> str:
+    t = spec["kind"]
+    if spec.get("preset"):
+        t += f"+{spec['preset']}"
+    if spec.get("persona"):
+        t += f"+{spec['persona']}"
+    return t
+
+
+def surplus_by_type(run: RunData) -> dict[str, float]:
+    """Mean buyer surplus (sum of theta*value - price) per buyer type: kind, then +preset, then
+    +persona when set."""
+    surplus = {b: 0.0 for b in run.buyers}
+    for p in run.of("purchase"):
+        surplus[p["buyer"]] += run.theta(p["buyer"]) * p["value"] - p["price"]
+    groups: dict[str, list[float]] = defaultdict(list)
+    for b, v in surplus.items():
+        groups[_buyer_type(run.agents[b])].append(v)
+    return {t: mean(v) for t, v in sorted(groups.items())}

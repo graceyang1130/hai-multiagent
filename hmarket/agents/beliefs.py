@@ -62,6 +62,10 @@ class TrustBook:
         a, b = self._get(source)
         return a / (a + b)
 
+    def with_evidence(self) -> dict[str, float]:
+        """trust of every source with evidence (a or b above the prior of 1)."""
+        return {s: a / (a + b) for s, (a, b) in sorted(self._ab.items()) if a > 1.0 or b > 1.0}
+
     def decay(self, memory: float) -> None:
         """Old counts decay by `memory`: the evidence above the Beta(1, 1) prior shrinks."""
         self._ab = {s: (1.0 + memory * (a - 1.0), 1.0 + memory * (b - 1.0))

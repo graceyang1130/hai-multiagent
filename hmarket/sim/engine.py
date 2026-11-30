@@ -309,6 +309,10 @@ class Engine:
         self._tick += 1
         self._done = self._tick >= self.n_ticks
         if self._done:
+            for aid in self._ids:
+                final = getattr(self._agents.get(aid), "final_summary", None)
+                if callable(final):
+                    self._log("agent_final", agent=aid, summary=final())
             self._log("run_end", totals=dict(self._totals), n_purchases=self._n_purchases)
         return TickResult(t, rewards, self._done)
 

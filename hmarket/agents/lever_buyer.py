@@ -116,6 +116,11 @@ class LeverBuyer(BaseAgent):
         return {"beliefs": {s: [float(self.beliefs.mu(s)), float(self.beliefs.tau(s))]
                             for s in self._seller_ids}}
 
+    def final_summary(self) -> dict:
+        """The `agent_final` event payload: beliefs plus trust in every source with evidence."""
+        return {**self.belief_summary(),
+                "trust": {s: float(t) for s, t in self.trust.with_evidence().items()}}
+
     # ------------------------------------------------------------------ learning
     def _note_scarcity(self, obs: Observation) -> None:
         if obs.new_minute or not self._sold_out:

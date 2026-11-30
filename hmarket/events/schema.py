@@ -5,6 +5,7 @@ SCHEMA_VERSION = "1.0"
 REQUIRED: dict[str, set[str]] = {
     "run_start": {"schema_version", "config", "config_hash", "agents"},
     "run_end": {"totals", "n_purchases"},
+    "agent_final": {"agent", "summary"},
     "wake": {"agent"},
     "observe": {"agent", "obs"},
     "list": {"seller", "unit_id", "price", "claim"},
