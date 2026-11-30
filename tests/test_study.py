@@ -85,3 +85,37 @@ def test_ablation_ladder():
 def test_plan_study_seed_range_string():
     cfgs = plan_study(SimConfig(), {**STUDY, "seeds": "3..5"})
     assert [c.seed for c in cfgs] == [3, 4, 5, 3, 4, 5]
+
+
+GRID = {"name": "g", "seeds": [0, 1],
+        "grid": {"a": {"a1": {"economy.endowment": 50.0}, "a2": {}},
+                 "b": {"b1": {}, "b2": {}, "b3": {"economy.endowment": 70.0}}}}
+
+
+def test_grid_product_names_and_tags():
+    cfgs = plan_study(SimConfig(), GRID)
+    assert len(cfgs) == 12
+    assert [c.tags["condition"] for c in cfgs[::2]] == [
+        "a1__b1", "a1__b2", "a1__b3", "a2__b1", "a2__b2", "a2__b3"]
+    assert cfgs[0].tags["grid:a"] == "a1" and cfgs[0].tags["grid:b"] == "b1"
+    assert cfgs[0].economy.endowment == 50.0
+    assert cfgs[4].economy.endowment == 70.0  # later factor wins on the same path
+
+
+def test_condition_tag_overrides_kept():
+    st = {"name": "t", "seeds": [0], "conditions": {"c": {"tags.grid:x": "v"}}}
+    (cfg,) = plan_study(SimConfig(tags={"k": "1"}), st)
+    assert cfg.tags["grid:x"] == "v" and cfg.tags["k"] == "1"
+    assert cfg.tags["study"] == "t" and cfg.tags["condition"] == "c"
+
+
+def test_grid_and_conditions_together_rejected():
+    with pytest.raises(ValueError, match="both"):
+        plan_study(SimConfig(), {**GRID, "conditions": {"a": {}}})
+
+
+def test_grid_duplicate_condition_name_rejected():
+    st = {"name": "t", "seeds": [0],
+          "grid": {"a": {"x": {}, "x__y": {}}, "b": {"y__z": {}, "z": {}}}}
+    with pytest.raises(ValueError, match="duplicate"):
+        plan_study(SimConfig(), st)

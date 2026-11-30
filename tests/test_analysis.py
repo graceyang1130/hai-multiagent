@@ -180,3 +180,21 @@ def test_demand_metrics_nan_without_purchases(tmp_path):
     m = run_metrics(run_simulation(cfg, tmp_path))
     assert all(math.isnan(m[k]) for k in ("demand_hhi", "top_seller_share", "mean_price_paid",
                                           "value_per_dollar"))
+
+
+def test_table_has_tag_columns(tmp_path):
+    from hmarket.sweeps.study import main as study_main
+    base = tmp_path / "base.yaml"
+    base.write_text("n_ticks: 24\nbuyers: {n: 4}\nsellers: {n: 2, presets: [null, null]}\n")
+    study = tmp_path / "study.yaml"
+    study.write_text(yaml.safe_dump({
+        "name": "g", "seeds": [0, 1],
+        "grid": {"a": {"a1": {}, "a2": {"channels.gossip_enabled": False}},
+                 "b": {"b1": {}, "b2": {}}}}))
+    index = study_main(["--base", str(base), "--study", str(study), "--out", str(tmp_path / "o")])
+    df = build_table(index)
+    assert set(df["t:a"]) == {"a1", "a2"} and set(df["t:b"]) == {"b1", "b2"}
+    assert "t:a" not in df.attrs["metrics"]
+    s = summarize(df)
+    assert not [c for c in s if c.startswith("t:")] and len(s) == 4
+    assert not paired(df).metric.str.startswith("t:").any()

@@ -2,7 +2,7 @@
 
 `python -m hmarket.analysis.table --index PATH [--out DIR]` writes `metrics.csv` (one row per
 run: the index columns, sweep factor columns `f:<path>` when `sweep.yaml` is next to the
-index, and `run_metrics`) and `summary.csv` (mean and t-based 95% CI per condition,
+index, grid-study `t:<factor>` columns, and `run_metrics`) and `summary.csv` (mean and t-based 95% CI per condition,
 or per point when there is no `condition` column). Studies also get `paired.csv`: same-seed
 differences between adjacent conditions (`paired`).
 """
@@ -158,6 +158,8 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
 
 
 FACTOR_PREFIX = "f:"
+TAG_PREFIX = "t:"  # grid-study factor columns, from the `grid:<factor>` tags
+GRID_TAG = "grid:"
 
 
 def _factor_value(cfg: dict, path: str):
@@ -185,6 +187,9 @@ def build_table(index_csv: Path) -> pd.DataFrame:
         parts.append(pd.DataFrame(
             {f"{FACTOR_PREFIX}{p}": [_factor_value(c, p) for c in cfgs] for p in factors},
             index=idx.index))
+    parts.append(pd.DataFrame(
+        {f"{TAG_PREFIX}{c[len(GRID_TAG):]}": idx[c] for c in idx.columns
+         if c.startswith(GRID_TAG)}, index=idx.index))
     parts.append(metrics)
     df = pd.concat(parts, axis=1)
     df.attrs["metrics"] = list(metrics.columns)
@@ -195,12 +200,12 @@ def summarize(df: pd.DataFrame, by: list[str] | None = None) -> pd.DataFrame:
     """Per group and numeric metric: `<m>_mean`, `<m>_ci_lo`, `<m>_ci_hi` (mean +- t(0.975, n-1)
     sd/sqrt(n), NaN when n < 2), plus `n`. `by` defaults to `condition` when present, else
     `point`. Metrics are `df.attrs["metrics"]` (set by `build_table`); otherwise the numeric
-    columns other than `by`, point, seed and `f:` factor columns."""
+    columns other than `by`, point, seed and `f:`/`t:` columns."""
     by = by or (["condition"] if "condition" in df.columns else ["point"])
     skip = set(by) | {"point", "seed"}
     metrics = df.attrs.get("metrics") or [
         c for c in df.select_dtypes("number").columns
-        if c not in skip and not c.startswith(FACTOR_PREFIX)]
+        if c not in skip and not c.startswith((FACTOR_PREFIX, TAG_PREFIX))]
     metrics = [c for c in metrics if c in df.columns and c not in skip]
     rows = []
     for key, g in df.groupby(by, sort=True):

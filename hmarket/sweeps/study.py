@@ -9,13 +9,20 @@ Study YAML fields:
 - `conditions: {cname: {dotted.path: value}}`: overrides applied to the base config, in file order.
   A path must exist in the config (every prefix a dict, the last key present), except under the
   open dicts `levers`, `utility`, `params` and `tags`, where new keys are allowed.
+- `grid: {factor: {level: {dotted.path: value}}}` instead of `conditions` (both is an error):
+  the conditions are the cartesian product of the levels in file order, named by the levels
+  joined with `__` (a duplicate name is an error). Overrides apply factor by factor, a later
+  factor winning on the same path. Each config gets the tags `grid:<factor> = <level>`, which
+  the analysis table turns into `t:<factor>` columns. A `conditions:` study can set such tags
+  itself (`tags.grid:share: s25`).
 
-Each config gets `tags = {**base.tags, study, condition}`. `--out` receives one run directory per
+Each config gets `tags = {**base.tags, <tags set by overrides>, study, condition}`. `--out` receives one run directory per
 run, `study.yaml` (a copy) and `index.csv` (as for sweeps, with `condition` a column).
 """
 from __future__ import annotations
 
 import argparse
+import itertools
 from pathlib import Path
 
 import yaml
@@ -37,6 +44,27 @@ def _check_path(d: dict, path: str) -> None:
         raise ValueError(f"unknown override path {path!r}: no key {parts[-1]!r}")
 
 
+def _conditions(study: dict) -> dict[str, dict]:
+    """Condition name -> overrides, from `conditions` or the product of `grid`."""
+    conds, grid = study.get("conditions"), study.get("grid")
+    if conds and grid:
+        raise ValueError("study has both 'conditions' and 'grid'; use one")
+    if not grid:
+        return dict(conds or {})
+    out: dict[str, dict] = {}
+    factors = list(grid)
+    for combo in itertools.product(*(list(grid[f]) for f in factors)):
+        name = "__".join(str(lv) for lv in combo)
+        if name in out:
+            raise ValueError(f"grid levels give duplicate condition name {name!r}")
+        ov: dict = {}
+        for f, lv in zip(factors, combo):
+            ov.update(grid[f][lv] or {})
+            ov[f"tags.grid:{f}"] = str(lv)
+        out[name] = ov
+    return out
+
+
 def plan_study(base: SimConfig, study: dict) -> list[SimConfig]:
     """One config per (condition, seed), conditions in file order."""
     name = str(study["name"])
@@ -45,12 +73,12 @@ def plan_study(base: SimConfig, study: dict) -> list[SimConfig]:
         lo, hi = seeds.split("..", 1)
         seeds = range(int(lo), int(hi) + 1)
     cfgs = []
-    for cname, overrides in (study.get("conditions") or {}).items():
+    for cname, overrides in _conditions(study).items():
         d = dump_config(base)
         for path, value in (overrides or {}).items():
             _check_path(d, path)
             _set_dotted(d, path, value)
-        d["tags"] = {**base.tags, "study": name, "condition": str(cname)}
+        d["tags"] = {**d.get("tags", {}), "study": name, "condition": str(cname)}
         for seed in seeds:
             d["seed"] = int(seed)
             cfgs.append(config_from_dict(d))
