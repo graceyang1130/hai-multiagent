@@ -1,0 +1,20 @@
+name: adversarial_200
+n_points: 200
+seeds_per_point: 3
+sweep_seed: 0
+factors:
+  sellers.levers.sabotage_rate:
+  - 0
+  - 1
+  sellers.levers.truthfulness:
+  - 0
+  - 1
+  buyers.levers.rumor_susceptibility:
+  - 0
+  - 1
+  buyers.levers.open_mindedness:
+  - 0
+  - 1
+  buyers.levers.echo_dedup:
+  - 0
+  - 1

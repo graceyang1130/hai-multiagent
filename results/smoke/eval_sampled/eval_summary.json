@@ -1,0 +1,22 @@
+{
+  "n": 5,
+  "mean_diff": -27.06767687068858,
+  "ci95": [
+    -41.71811045298269,
+    -11.56021889592164
+  ],
+  "model": {
+    "path": "results/smoke/ppo/model.zip",
+    "sha256": "a52107182e2fb91a538311bd7548b8ec240d504621dc126382968ab16b36308e"
+  },
+  "agent": "b00",
+  "seeds": [
+    100,
+    101,
+    102,
+    103,
+    104
+  ],
+  "deterministic": false,
+  "config_hash": "1605772a6cf4"
+}

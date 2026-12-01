@@ -116,7 +116,7 @@ Any session should be able to pick up where the last one stopped, using only the
 - Make experiments reproducible: fixed seeds, configs saved to files, and results written
   next to the config that produced them.
 - Don't commit large artifacts such as model checkpoints or raw logs. Commit configs and
-  summary results.
+  summary results (`.gitignore` whitelists the study-level files under `results/`).
 
 ## Repo map
 
@@ -124,7 +124,8 @@ Any session should be able to pick up where the last one stopped, using only the
 CLAUDE.md                 this file: purpose, status, conventions
 README.md                 overview: status, how a run works, navigation, usage, direction, plan to Dec 11
 pyproject.toml            package `hmarket` (pip install -e '.[dev]')
-.gitignore                ignores results/, .llm_cache/, .venv/
+.gitignore                ignores .llm_cache/, .venv/ and results/ except study-level tables,
+                          eval summaries and train.json (run dirs, event logs, model.zip stay local)
 HAI Final Project Proposal.pdf
 CSCI 1952A_ ... .pdf      syllabus
 lit/                      reference papers
@@ -165,7 +166,8 @@ configs/studies/         ablation (6 rungs), ablation_200 (200 seeds), llm_small
                           trust_mix, llm_trust, r4_split, liar_payoff (run with study.py)
 configs/experiments/     llm_small.yaml (base config for the LLM study)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
-results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
+results/                  tracked: per study index/metrics/summary/paired.csv, eval.csv + eval_summary.json,
+                          train.json (learning curves); calibration/summary.json
 scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch,
                           submit_all.sh (all real runs with dependencies), submit_trust.sh
                           (llm_trust + learned-buyer evals in default/honest/milk/smear markets)

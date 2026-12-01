@@ -1,0 +1,9 @@
+name: llm_small
+seeds:
+- 0
+- 1
+conditions:
+  lever:
+    buyers.llm_ids: []
+    sellers.llm_ids: []
+  llm: {}

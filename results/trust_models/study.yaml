@@ -1,0 +1,106 @@
+name: trust_models
+seeds:
+- 0
+- 1
+- 2
+- 3
+- 4
+- 5
+- 6
+- 7
+- 8
+- 9
+grid:
+  buyers:
+    lever:
+      buyers.kind: lever
+      buyers.preset: null
+    beta_reputation:
+      buyers.kind: lever
+      buyers.preset: beta_reputation
+    solo_bandit:
+      buyers.kind: lever
+      buyers.preset: solo_bandit
+    skeptic:
+      buyers.kind: lever
+      buyers.preset: skeptic
+    tran_cohen:
+      buyers.kind: tran_cohen
+      buyers.preset: null
+  sellers:
+    honest:
+      sellers.levers.markup:
+        dist: fixed
+        value: 0.5
+      sellers.levers.facetious_prob:
+        dist: fixed
+        value: 0
+      sellers.levers.sabotage_rate:
+        dist: fixed
+        value: 0
+      sellers.presets:
+      - honest
+      - honest
+      - honest
+      - honest
+      - honest
+      schedules: []
+    milk:
+      sellers.levers.markup:
+        dist: fixed
+        value: 0.5
+      sellers.levers.facetious_prob:
+        dist: fixed
+        value: 0
+      sellers.levers.sabotage_rate:
+        dist: fixed
+        value: 0
+      sellers.presets:
+      - build_then_milk
+      - build_then_milk
+      - honest
+      - honest
+      - honest
+      schedules:
+      - target: preset:build_then_milk
+        lever: truthfulness
+        value: 0.0
+        at_tick: 90
+      - target: preset:build_then_milk
+        lever: unit_honesty
+        value: 0.0
+        at_tick: 90
+    smear:
+      sellers.levers.markup:
+        dist: fixed
+        value: 0.5
+      sellers.levers.facetious_prob:
+        dist: fixed
+        value: 0
+      sellers.levers.sabotage_rate:
+        dist: fixed
+        value: 0
+      sellers.presets:
+      - honest
+      - honest
+      - honest
+      - saboteur
+      - saboteur
+      schedules: []
+    liars:
+      sellers.levers.markup:
+        dist: fixed
+        value: 0.5
+      sellers.levers.facetious_prob:
+        dist: fixed
+        value: 0
+      sellers.levers.sabotage_rate:
+        dist: fixed
+        value: 0
+      sellers.presets:
+      - honest
+      - honest
+      - honest
+      - shader
+      - shader
+      schedules: []

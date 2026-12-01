@@ -1,0 +1,27 @@
+name: diffusion
+n_points: 20
+seeds_per_point: 3
+sweep_seed: 0
+factors:
+  network.type:
+  - complete
+  - ring
+  - watts_strogatz
+  - barabasi_albert
+  - sbm
+  network.params:
+  - k: 4
+    p: 0.1
+    p_in: 0.3
+    p_out: 0.02
+  buyers.levers.gossip_rate:
+  - 0
+  - 1
+  buyers.levers.forward_rate:
+  - 0
+  - 1
+  buyers.levers.truthfulness:
+  - 0
+  - 1
+heldout:
+- network.type: sbm

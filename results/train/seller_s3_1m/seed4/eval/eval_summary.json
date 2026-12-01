@@ -1,0 +1,37 @@
+{
+  "n": 20,
+  "mean_diff": 66.3713507023283,
+  "ci95": [
+    43.48652750943139,
+    89.94879817033578
+  ],
+  "model": {
+    "path": "results/train/seller_s3_1m/seed4/ppo/model.zip",
+    "sha256": "8ae7f08a5a7aba3014cfbf94efda1ca953dae3210301845a020324dce563acbf"
+  },
+  "agent": "s3",
+  "seeds": [
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    113,
+    114,
+    115,
+    116,
+    117,
+    118,
+    119
+  ],
+  "deterministic": false,
+  "config_hash": "1605772a6cf4"
+}

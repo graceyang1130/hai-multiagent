@@ -1,0 +1,13 @@
+point,seed,condition,study,run_dir
+,0,r1_no_comm,ablation,b36fd2e89bc3-s0
+,1,r1_no_comm,ablation,b6a16f529f60-s1
+,0,r2_ratings,ablation,b16bf69e49f7-s0
+,1,r2_ratings,ablation,ba85cd0c78da-s1
+,0,r3_gossip,ablation,cf5025015430-s0
+,1,r3_gossip,ablation,b700b57b3926-s1
+,0,r4_deception,ablation,33596fca0cde-s0
+,1,r4_deception,ablation,b45bbe879447-s1
+,0,r5_sabotage,ablation,1371ae10fb47-s0
+,1,r5_sabotage,ablation,f750a99f6884-s1
+,0,r6_adaptation,ablation,4271a26baed4-s0
+,1,r6_adaptation,ablation,0186ae131499-s1

@@ -1,0 +1,5 @@
+point,seed,condition,study,run_dir
+,0,lever,llm_small,cc47a264d2f1-s0
+,1,lever,llm_small,115d937fd2d4-s1
+,0,llm,llm_small,5afac9a9217b-s0
+,1,llm,llm_small,898d776b1e9d-s1

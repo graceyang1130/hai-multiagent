@@ -112,7 +112,11 @@ Chain jobs with `--dependency=afterok:<jobid>`. Watch them with `myq` (or `squeu
 and cancel with `scancel <jobid>`.
 
 Bring results back to the laptop with `scripts/oscar/pull.sh [SUBDIR]`. It copies everything
-except event logs.
+except event logs. Then `git add results` and commit: `.gitignore` tracks only study-level files
+(`index.csv`, `metrics.csv`, `summary.csv`, `paired.csv`, study/sweep yaml, `eval.csv`,
+`eval_summary.json`, `train.json`, `llm_usage.json`, about 7 MB in total). Run directories, event
+logs and `model.zip` stay local. Teammates get the tables with `git pull`. Oscar has no GitHub
+credentials, so results reach git through the laptop.
 
 Timing on Oscar (2026-11-30, Xeon Platinum 8268, 1 thread): PPO runs at about 64 steps/s
 (2,048 steps in 32 s; the laptop is about 3x faster), so 1M steps is about 4.3 h. The 20-seed
