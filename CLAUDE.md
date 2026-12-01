@@ -162,14 +162,15 @@ configs/personas.yaml     LLM agent personas (system-prompt text, advisor flag)
 configs/benchmarks/       full_info, zero_intelligence, solo_bandit
 configs/sweeps/          example, diffusion, facetious, adversarial (LHS sweeps; *_200 = 200 points)
 configs/studies/         ablation (6 rungs), ablation_200 (200 seeds), llm_small, trust_models,
-                          trust_mix, llm_trust, r4_split (run with study.py)
+                          trust_mix, llm_trust, r4_split, liar_payoff (run with study.py)
 configs/experiments/     llm_small.yaml (base config for the LLM study)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
 scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch,
                           submit_all.sh (all real runs with dependencies)
 scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
-                          rebuilds the figures; scripts/attack_effects.py prints the README trust tables
+                          rebuilds the figures; scripts/attack_effects.py prints the README trust tables;
+                          scripts/liar_payoff.py: within-market payoff of lying
 paper/figures/            PDF figures for the paper (trust_models_*, trust_mix_*)
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
@@ -225,8 +226,9 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   on price (tacit buyer-side collusion); the herding hypothesis is rejected (README).
   `adversarial_200`: sabotage and skepticism levers have no detectable effect. **Pending on
   Oscar:** pull PPO buyer_1m seeds 0, 1, 4 and the seller PPO runs (jobs 9815693, 9815694), run
-  `llm_trust` on 7B and the milk/smear PPO evaluations (`docs/oscar.md` section 6). **Next:** mixed
-  market test (do individual liars gain at truth-tellers' expense?), paper draft (due Dec 11).
+  `llm_trust` on 7B and the milk/smear PPO evaluations (`docs/oscar.md` section 6). Individual
+  liars gain nothing within a market (`liar_payoff`): the lying gain is a market-wide public good.
+  **Next:** paper draft (due Dec 11).
 - 2026-11-30 (night): **Final-review fix wave (R41).** Trust mixes now vary only the attack levers;
   milk switch at tick 90; llm_trust s1 honest; `purchase_share_<seller>` and per-type reliance
   metrics; `scripts/attack_effects.py` (attacks against the `honest` baseline). Both lever trust

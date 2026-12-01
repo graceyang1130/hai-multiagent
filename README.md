@@ -237,7 +237,17 @@ adjacent condition. Same-seed differences, 95% CI; * = CI excludes 0.
   buyers pessimistic and pickier on price: they pay less and buy more units, moving surplus from
   sellers to buyers. This is tacit buyer-side collusion from individually motivated lies. The
   diffusion sweep, where sellers adapt prices, shows the same direction (735 vs 566).
-- Next: in a mixed market (per-id presets), do individual liars gain at truth-tellers' expense?
+- Individual liars do not gain (`configs/studies/liar_payoff.yaml`, `scripts/liar_payoff.py`,
+  60 seeds per condition). Each buyer's own surplus regressed on its own truthfulness, with run
+  fixed effects and θ and activity controls (cluster-robust 95% CI; mean buyer surplus 40-44):
+  - `b_lie_noclaims` (truthfulness Beta(2,5)): +2.5 ± 4.7 per unit of truthfulness;
+  - `claims_both`: -3.2 ± 6.1;
+  - `b_lie_bimodal` (Beta(0.5,0.5); the least truthful third lies in 53% of gossip, the most
+    truthful in 0%): -0.5 ± 2.1.
+
+  Lies a buyer receives have no detectable within-market effect either (-2.0 ± 5.9 to
+  +0.1 ± 5.5). So the gain from buyer lying is market-wide, shared by liars and truth-tellers
+  alike: an unintended public good, not a private payoff.
 - Also: `adversarial_200` (600 runs): sabotage and the buyer-skepticism levers have no detectable
   effect on buyer surplus or seller profit (standardized coefficients within about +-15 surplus,
   CIs include 0); sabotage worsens belief error slightly (+0.07 +- 0.03 per SD). The demand metric
