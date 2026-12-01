@@ -169,7 +169,7 @@ def test_run_metrics_demand_and_price_paid(tmp_path):
     assert m["top_seller_share"] == pytest.approx(max(shares))
     assert m["mean_price_paid"] == pytest.approx(sum(p["price"] for p in ps) / len(ps))
     assert m["mean_value_bought"] == pytest.approx(sum(p["value"] for p in ps) / len(ps))
-    assert m["surplus_per_purchase"] == pytest.approx(
+    assert m["mean_purchase_surplus"] == pytest.approx(
         sum(u - p["price"] for u, p in zip(util, ps)) / len(ps))
     assert m["value_per_dollar"] == pytest.approx(sum(util) / sum(p["price"] for p in ps))
 

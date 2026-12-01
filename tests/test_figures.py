@@ -24,3 +24,21 @@ def test_bar_and_line_write_files(tmp_path):
 def test_numeric_level_order():
     assert figures.order_levels(["s100", "s0", "s50", "s25"]) == ["s0", "s25", "s50", "s100"]
     assert figures.order_levels(["b", "a", "b"]) == ["b", "a"]
+
+
+def test_star_metric_plots_buyer_types_only(tmp_path, monkeypatch):
+    rows = [{"t:share": sh, "seed": s, "surplus_lever": s + 1.0, "surplus_skeptic": s * 2.0,
+             "mean_purchase_surplus": 9.0} for sh in ("s0", "s50") for s in range(3)]
+    p = tmp_path / "m.csv"
+    pd.DataFrame(rows).to_csv(p, index=False)
+    seen = {}
+    real = figures.line_by
+
+    def spy(df, x, hue, metric, out, ylabel=None):
+        seen["series"] = set(df[hue])
+        return real(df, x, hue, metric, out, ylabel)
+
+    monkeypatch.setattr(figures, "line_by", spy)
+    figures.main(["--metrics", str(p), "--x", "t:share", "--metric", "surplus_*",
+                  "--out", str(tmp_path / "o.pdf")])
+    assert seen["series"] == {"lever", "skeptic"}

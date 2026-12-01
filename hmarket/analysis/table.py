@@ -57,7 +57,7 @@ def _demand(run: RunData) -> dict[str, float]:
     sellers, mean price paid, mean unit value bought, mean theta*value - price per purchase, and
     sum(theta*value) / sum(price). All NaN without purchases."""
     keys = ("demand_hhi", "top_seller_share", "mean_price_paid", "mean_value_bought",
-            "surplus_per_purchase", "value_per_dollar")
+            "mean_purchase_surplus", "value_per_dollar")
     ps = run.of("purchase")
     if not ps:
         return dict.fromkeys(keys, math.nan)

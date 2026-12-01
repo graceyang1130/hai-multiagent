@@ -44,7 +44,8 @@ def _prepare(metrics: pd.DataFrame, x: str, hue: str, metric: str, ordered: bool
 def _finish(fig, ax, x, metric, out: Path, ylabel: str | None = None) -> Path:
     ax.set_xlabel(x.removeprefix("t:"))
     ax.set_ylabel(ylabel or metric)
-    ax.legend(fontsize=6, frameon=False)
+    ax.legend(fontsize=6, frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+              ncol=3, borderaxespad=0.2)
     fig.tight_layout()
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +91,14 @@ def line_by(metrics: pd.DataFrame, x: str, hue: str, metric: str, out: Path,
     return _finish(fig, ax, x, metric, out, ylabel)
 
 
+def _series_columns(df: pd.DataFrame, prefix: str) -> list[str]:
+    """Columns `<prefix><type>` with data. A `surplus_` column that is a known non-type metric
+    is skipped (guard: `surplus_<type>` is reserved for buyer types)."""
+    non_type = {"surplus_per_purchase", "mean_purchase_surplus"}
+    return [c for c in df.columns if c.startswith(prefix) and c not in non_type
+            and df[c].notna().any()]
+
+
 def main(argv: list[str] | None = None) -> Path:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--metrics", type=Path, required=True)
@@ -107,8 +116,7 @@ def main(argv: list[str] | None = None) -> Path:
         df = df[df[col].astype(str) == val]
     metric, hue = a.metric, a.hue
     if metric.endswith("*"):
-        cols = [c for c in df.columns if c.startswith(metric[:-1])
-                and df[c].notna().any()]
+        cols = _series_columns(df, metric[:-1])
         df = df.melt(id_vars=[a.x, "seed"], value_vars=cols, var_name="series",
                      value_name="value").dropna(subset=["value"])
         df["series"] = df["series"].str.removeprefix(metric[:-1])
