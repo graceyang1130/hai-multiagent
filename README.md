@@ -303,7 +303,39 @@ adjacent condition. Same-seed differences, 95% CI; * = CI excludes 0.
   - Buyer surplus doesn't fall detectably, but the scam seller's prices track quality less
     (lower price-value correlation).
 
-**Not done yet:** the 7B `llm_trust` study is running on Oscar (`docs/oscar.md` section 6).
+- **LLM buyers (qwen2.5:7b-instruct, `llm_trust`, 5 seeds per cell; `results/llm_trust`).** The
+  market has 8 buyers, 3 sellers and 120 ticks. b00 and b01 are LLM buyers with one persona
+  (default, trusting, skeptical, or advisor: a hidden Bayesian buyer's estimates in the prompt), or
+  lever buyers in the `lever` arm. The sellers are honest, or adversarial: s0 builds then milks
+  (switch at tick 60) and s2 sabotages. Mean surplus per buyer:
+
+  | persona | honest: LLM | honest: lever buyers | honest: LLM − lever (same runs) | adversarial: LLM | adversarial: LLM − lever |
+  |---|---|---|---|---|---|
+  | lever (control) | 45.1 | 45.1 | 0 | 46.3 | 0 |
+  | default | 19.3 | 47.3 | -28.0 [-37.2, -18.8] * | 24.7 | -22.2 [-52.3, 7.8] |
+  | trusting | 35.5 | 49.7 | -14.3 [-37.4, 8.9] | 40.7 | -11.1 [-29.0, 6.8] |
+  | skeptical | 40.6 | 45.2 | -4.6 [-26.1, 16.9] | 26.8 | -20.8 [-34.2, -7.4] * |
+  | advisor | 26.6 | 50.2 | -23.6 [-42.2, -5.0] * | 26.4 | -23.3 [-47.1, 0.5] |
+
+  - **LLM buyers trail lever buyers because they buy fewer units, not worse ones.** They buy 4 to
+    8 units per run vs 9.5, at similar or better value per unit (value 12.5-14.4 at prices
+    7.7-9.3). Of their ~35 turns, 15-30 end in an `invalid_decision`, all violating rules the
+    prompt states:
+    - buying twice in one minute: 433, although the prompt says "You have already bought a unit
+      this minute";
+    - forwarding a message they never received: 429;
+    - buying a unit_id that isn't listed: 378;
+    - buying a unit already sold: 123;
+    - rating a seller they never bought from: 115.
+
+    There were no `llm_error`s, so every reply parsed.
+  - **No persona detectably changes how attacks land** (adversarial − honest, paired by seed: all
+    CIs include 0). Every arm buys from the milker less, by 2 to 5 points, also not significant.
+    The advisor doesn't help: its surplus matches `default`. The reliance weights are near 0 for
+    lever buyers as well (they are per-unit slopes of a purchase probability), so they don't
+    separate the personas at this size.
+  - With 5 seeds per cell these are rough. The clear result is the rule-following gap: a 7B model
+    loses about half its buying turns to violations, which swamps any trust effect.
 
 ## How a run works
 
