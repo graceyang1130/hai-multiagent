@@ -133,14 +133,15 @@ Careful-buyer share, `milk` sellers (`trust_mix`; the other 19 buyers are defaul
 | tran_cohen | s75 | 320.14 [190.11, 450.17] | 0.50 [0.36, 0.65] |
 
 - Buyer surplus CIs overlap across lever, beta_reputation, skeptic and solo_bandit in every mix.
-  `dishonest_purchase_share` is 0.40-0.46; most CIs include ~0.40, except beta_reputation and
-  skeptic in the milk mix (0.46 [0.44, 0.49] and 0.45 [0.42, 0.48]).
+  `dishonest_purchase_share` is 0.40-0.46; 12 of 15 CIs include ~0.40; the three milk rows
+  for beta_reputation, skeptic and lever exclude it (0.46 [0.44, 0.49], 0.45 [0.42, 0.48], 0.42 [0.41, 0.44]).
 - `tran_cohen` buyers earn lower buyer surplus (226-245, CIs ending at 374 or below, vs 490-627 for
   the others, CIs starting at 384 or above). Milk exposure is 0.27 [0.08, 0.45]: its CI is below
-  lever, beta_reputation and skeptic (0.64-0.66, lower ends 0.47-0.52) but overlaps solo_bandit
-  (0.52 [0.40, 0.65]). Its share of purchases from dishonest sellers is 0.41 [0.39, 0.44].
+  lever, beta_reputation and skeptic (0.64-0.66, lower ends 0.47-0.54) but overlaps solo_bandit
+  (0.52 [0.40, 0.65]). Its share of purchases from dishonest sellers is 0.41 [0.38, 0.44].
 - In the mix study (milk), tran_cohen surplus is 507 [436, 578] at s0, 320 [190, 450] at s75 and
-  226 [78, 374] at s100; s25 (451) and s50 (435) overlap s0. Skeptic surplus is 541-621 at s25-s100,
+  226 [78, 374] at s100; s25 (451), s50 (435) and s75 (its upper end, 450, is just above the s0 lower
+  end, 436) overlap s0, and only s100 is clearly below it. Skeptic surplus is 541-621 at s25-s100,
   each CI overlapping s0; skeptic milk exposure is 0.58-0.66 at every share, CIs overlapping s0.
 
 **Not done yet:** split r4 into its parts (claims vs buyer lying vs seller lying), a trained
