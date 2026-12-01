@@ -149,6 +149,10 @@ Originally listed here as deliberately not fixed:
   rerun are not comparable.
 
 ## Parked minor issues (final review)
+- Runs are byte-identical for the same config and seed on one platform, but not across platforms.
+  The same lever-only eval run (seed 102) gives buyer surplus 510.0 on macOS arm64 and 518.2 on
+  Oscar (Linux x86-64), probably from floating-point differences. Compare runs only within one
+  machine type: all paper numbers come from Oscar, or all from the laptop.
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.
 - The RL own-q̂ feature isn't clamped under η > 0. This only affects scaling.
 - LLM message values aren't clipped while their truth is clamped. This is intentional, since the

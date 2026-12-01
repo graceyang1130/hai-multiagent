@@ -189,10 +189,9 @@ Later 2026-11-30:
 |---|---|---|---|
 | r4_split (200 seeds) | 9815806 | done, 20 min (resubmitted at 8 cores after a 32-core job queued for hours); pulled | `results/r4_split` |
 | retable of ablation_200 + diffusion_200 (demand metrics) | 9815807 | done; pulled | `results/ablation_200`, `results/diffusion_200` |
-| PPO buyer_1m seeds 2, 3 | 9807319_[2,3] | done (~4 h 20 min each); results not pulled | `results/train/buyer_1m/seed{2,3}` |
-| PPO buyer_1m seeds 0, 1, 4 | 9807319_[0,1,4] | still running when the connection dropped | `results/train/buyer_1m/seed{0,1,4}` |
-| PPO seller_s3_1m (s3 = scam seller, 25% duds) | 9815693_[0-4] | submitted ~17:50 EST, 10 h limit; expect ~00:15 | `results/train/seller_s3_1m` |
-| PPO seller_s0_1m (s0 = high-quality seller) | 9815694_[0-4] | same | `results/train/seller_s0_1m` |
+| PPO buyer_1m seeds 0-4 | 9807319_[0-4] | done (4 h 19 min to 4 h 31 min each); pulled | `results/train/buyer_1m/seed*` |
+| PPO seller_s3_1m (s3 = scam seller, 25% duds) | 9815693_[0-4] | submitted ~17:50 EST, 10 h limit; ~5 h 25 min each | `results/train/seller_s3_1m` |
+| PPO seller_s0_1m (s0 = high-quality seller) | 9815694_[0-4] | same; ~5 h each | `results/train/seller_s0_1m` |
 
 Seller PPO is from scratch (no BC), 1M steps each; it ran at ~140 steps/s on the laptop (buyer
 ~200), so ~6 h on Oscar. `adversarial_200` (600 runs) showed no sabotage or skepticism effect on
@@ -201,34 +200,26 @@ buyer surplus or seller profit.
 Login node `login010` twice answered every command with `No user exists for uid 140626494` (CCV
 side). Fix: `ssh -O exit oscar; ssh -fN oscar` (user) to get a fresh session.
 
-**Trust runs (not yet run).** The seller PPO runs are already submitted (table above); do not
-add another s0 run. Remaining:
+**Trust runs, submitted 2026-11-30 ~22:50 EST** with `scripts/oscar/submit_trust.sh`, which
+submits all of them. It evaluates each buyer_1m model in four markets. `default` is the training
+market at the current code. `honest`, `milk` and `smear` copy trust_mix's cell: fixed markup,
+facetious and sabotage levers, so only the attack differs, with the milk switch at tick 90.
 
-```bash
-# LLM trust study on 7B (6 h limit; 1 GPU)
-sbatch scripts/oscar/llm_study.sbatch configs/studies/llm_trust.yaml results/llm_trust qwen2.5:7b-instruct
-# PPO buyer in the milk and smear markets: evaluate a trained model with the mix overridden
-# (--set takes dotted key=value pairs, values parsed as YAML; each copies trust_mix's cell:
-# fixed markup/facetious/sabotage levers so only the attack differs, milk switch at tick 90)
-python -m hmarket.train.evaluate --model results/train/buyer_1m/seed2/ppo/model.zip --agent b00 \
-    --config configs/train/buyer.yaml --seeds 100..119 --out results/train/buyer_1m/seed2/eval_milk \
-    --set 'sellers.levers.markup={dist: fixed, value: 0.5}' 'sellers.levers.facetious_prob={dist: fixed, value: 0}' \
-    'sellers.levers.sabotage_rate={dist: fixed, value: 0}' 'sellers.presets=[build_then_milk, build_then_milk, honest, honest, honest]' \
-    'schedules=[{target: "preset:build_then_milk", lever: truthfulness, value: 0.0, at_tick: 90}, {target: "preset:build_then_milk", lever: unit_honesty, value: 0.0, at_tick: 90}]'
-python -m hmarket.train.evaluate --model results/train/buyer_1m/seed2/ppo/model.zip --agent b00 \
-    --config configs/train/buyer.yaml --seeds 100..119 --out results/train/buyer_1m/seed2/eval_smear \
-    --set 'sellers.levers.markup={dist: fixed, value: 0.5}' 'sellers.levers.facetious_prob={dist: fixed, value: 0}' \
-    'sellers.levers.sabotage_rate={dist: fixed, value: 0}' 'sellers.presets=[honest, honest, honest, saboteur, saboteur]' 'schedules=[]'
-```
+| Job | Id | State | Output |
+|---|---|---|---|
+| llm_trust (qwen2.5:7b-instruct, 6 h limit) | 9833413 | running | `results/llm_trust` |
+| evals honest/milk/smear x seeds 0-4 | 9833414-9833428 | done, ~4 min each; pulled | `results/train/buyer_1m/seed*/eval_{honest,milk,smear}` |
+| evals default x seeds 0-4 | 9833522-9833526 | done; pulled; identical to the `eval` from train.sbatch | `results/train/buyer_1m/seed*/eval_default` |
 
-Wrap each `evaluate` in `sbatch -p batch -c 2 -t 0:30:00 --wrap 'source scripts/oscar/env.sh && ...'`
-(about 4 min per 20-seed evaluation). To train a buyer against a different mix, pass a config copy
-to `train.sbatch` (`sbatch scripts/oscar/train.sbatch NAME CONFIG b00 1000000`).
+`evaluate --set` takes dotted key=value pairs (values parsed as YAML); see `submit_trust.sh` for
+the mix overrides. To train a buyer against a different mix, pass a config copy to `train.sbatch`
+(`sbatch scripts/oscar/train.sbatch NAME CONFIG b00 1000000`). Runs are reproducible within a
+platform only (`docs/decisions.md`, parked issues), so keep laptop and Oscar numbers apart.
 
 **Next session:**
 1. `ssh -fN oscar` (user), then `ssh oscar 'sacct -X -u $USER -S 2026-11-30 -o JobID,JobName,State,Elapsed'`.
 2. For each failure: read `results/slurm/<name>-<id>.out`, fix, re-sync, resubmit that job only.
-3. `scripts/oscar/pull.sh <subdir>` for each output above, including `train/buyer_1m` (seeds 0-4),
-   `train/seller_s3_1m` and `train/seller_s0_1m`, then run the trust runs above. Put the numbers in README "Where we
-   are" and update CLAUDE.md Status.
+3. `scripts/oscar/pull.sh <subdir>` for any output not yet pulled (`llm_trust`, then
+   `python -m hmarket.analysis.table --index results/llm_trust/index.csv`), put the numbers in README "Where we are",
+   and update CLAUDE.md Status.
 4. To redo everything from scratch: `ssh oscar 'cd hai-multiagent && bash scripts/oscar/submit_all.sh'`.

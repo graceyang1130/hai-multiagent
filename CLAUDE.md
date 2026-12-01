@@ -167,7 +167,8 @@ configs/experiments/     llm_small.yaml (base config for the LLM study)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
 scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch,
-                          submit_all.sh (all real runs with dependencies)
+                          submit_all.sh (all real runs with dependencies), submit_trust.sh
+                          (llm_trust + learned-buyer evals in default/honest/milk/smear markets)
 scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
                           rebuilds the figures; scripts/attack_effects.py prints the README trust tables;
                           scripts/liar_payoff.py: within-market payoff of lying
@@ -225,7 +226,7 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   lying do not move it. Buyers lie downward (98%), making beliefs pessimistic and buyers pickier
   on price (tacit buyer-side collusion); the herding hypothesis is rejected (README).
   `adversarial_200`: sabotage and skepticism levers have no detectable effect. **Pending on
-  Oscar:** pull PPO buyer_1m seeds 0, 1, 4 and the seller PPO runs (jobs 9815693, 9815694), run
+  Oscar:** (done, see below) pull PPO buyer_1m seeds 0, 1, 4 and the seller PPO runs (jobs 9815693, 9815694), run
   `llm_trust` on 7B and the milk/smear PPO evaluations (`docs/oscar.md` section 6). Individual
   liars gain nothing within a market (`liar_payoff`): the lying gain is a market-wide public good.
   **Next:** paper draft (due Dec 11).
@@ -234,3 +235,11 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   metrics; `scripts/attack_effects.py` (attacks against the `honest` baseline). Both lever trust
   studies were rerun. No buyer model avoids attackers detectably, no attack moves buyer surplus, and
   trust accuracy falls under lying sellers. The tran_cohen arm is mostly exploration (README caveat).
+- 2026-11-30 (late): **Learned buyer results.** All 5 buyer_1m PPO seeds beat the lever buyer in the
+  same slot (+38.8 [30, 48] reward on 20 held-out seeds; README table). The learned buyer is patient:
+  it buys later, cheaper and more. It also badmouths heavily (8x the gossip, about half lies,
+  mostly downward), which raises other buyers' surplus. It wins by +40 to +47 in the honest, milk
+  and smear mixes, and neither attack hurts it (`scripts/oscar/submit_trust.sh`). Runs are
+  reproducible within one platform only (macOS vs Linux floats differ; decisions.md parked issues).
+  **Running on Oscar:** `llm_trust` 7B (job 9833413, ~5 h; rerun with `OVERWRITE=1` if it times
+  out) and seller PPO seller_s3_1m / seller_s0_1m (partly done; not yet pulled).

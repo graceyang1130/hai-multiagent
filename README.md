@@ -253,8 +253,35 @@ adjacent condition. Same-seed differences, 95% CI; * = CI excludes 0.
   CIs include 0); sabotage worsens belief error slightly (+0.07 +- 0.03 per SD). The demand metric
   formerly `surplus_per_purchase` is now `mean_purchase_surplus`.
 
-**Not done yet:** PPO buyer_1m seeds 0, 1 and 4 and the PPO sellers (Oscar, not yet pulled), and
-the 7B `llm_trust` study.
+- **Learned buyer (PPO, 1M steps, 5 training seeds; `results/train/buyer_1m`).** b00 is either
+  the lever buyer or the learned policy, on the same 20 held-out seeds (100-119). The lever arm
+  doesn't depend on the training seed, so CIs use the 20 eval seeds as the unit, averaging the
+  5 policies.
+
+  | market | lever b00 reward | learned b00 reward | learned − lever | other buyers' surplus change |
+  |---|---|---|---|---|
+  | default (training market) | 24.8 | 63.6 | +38.8 [30.1, 47.5] * | +88 [48, 127] * |
+  | honest (5 honest sellers, fixed levers) | 21.2 | 61.3 | +40.2 [30.6, 49.8] * | +17 [-20, 54] |
+  | milk (2 build-then-milk, switch at 90) | 21.1 | 64.7 | +43.6 [35.3, 51.9] * | +37 [3, 71] * |
+  | smear (2 saboteurs) | 17.1 | 64.0 | +46.9 [38.6, 55.3] * | +61 [26, 96] * |
+
+  - The learned buyer wins on every training seed (default market: 30.7 to 45.2).
+  - Neither attack hurts it. Relative to honest: milk +3.3 [-0.8, 7.4], smear +2.7 [-2.2, 7.6].
+    The lever buyer isn't detectably hurt either (milk -0.1 [-4.5, 4.3], smear -4.1 [-9.9, 1.7]).
+  - How it wins (training seed 2, 8 eval runs re-run locally with event logs; learned vs lever b00):
+    - **Patience:** last purchase at tick 320 vs 174. It spreads its budget across the run and
+      buys cheaper (mean price 6.7 vs 9.0) and more units (14.6 vs 11.4).
+    - **It badmouths:** 8x the gossip (213 vs 27 messages per run), and 53% are lies or
+      fabrications, mostly downward ("terrible quality, roughly 0"). It lies most about s0, the
+      high-value seller it buys from most. PPO rediscovered, at larger scale, the scarcity
+      badmouthing built into the lever buyer.
+  - Other buyers gain too (+88 in the default market), which fits the r4 mechanism: downward
+    gossip makes the whole market pickier on price. Lying paid nothing privately for lever buyers
+    (`liar_payoff`), so the learned buyer's own gain is probably mostly patience. This hasn't been
+    tested with its gossip switched off.
+
+**Not done yet:** the PPO sellers and the 7B `llm_trust` study are running on Oscar
+(`docs/oscar.md` section 6).
 
 ## How a run works
 
