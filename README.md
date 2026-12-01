@@ -89,6 +89,56 @@ differences between adjacent rungs, 95% CI; * = CI excludes 0. Lie labels follow
 - LLM study (`results/llm_small`, 2 seeds, qwen2.5:7b-instruct Q4): runs end to end in 24 min,
   too small for any comparison.
 
+**Trust studies, first local results (2026-11-30, 10 seeds per cell; `results/trust_models`,
+`results/trust_mix`, `summary.csv` committed).** Mean [95% CI]. `dishonest_purchase_share` is the
+share of purchases from dishonest presets (2 of 5 sellers, so ~0.40 if buyers ignore honesty);
+`milk_exposure` is defined only in the `milk` mix. `-` = undefined (no dishonest sellers).
+
+| buyers | sellers | buyer_surplus | dishonest_purchase_share | milk_exposure |
+|---|---|---|---|---|
+| beta_reputation | honest | 535.28 [461.30, 609.25] | - | - |
+| beta_reputation | liars | 593.26 [534.15, 652.37] | 0.41 [0.38, 0.44] | - |
+| beta_reputation | milk | 540.64 [465.50, 615.79] | 0.46 [0.44, 0.49] | 0.65 [0.54, 0.76] |
+| beta_reputation | smear | 613.25 [553.43, 673.06] | 0.41 [0.38, 0.44] | - |
+| lever | honest | 509.48 [433.36, 585.60] | - | - |
+| lever | liars | 582.49 [477.10, 687.87] | 0.42 [0.39, 0.45] | - |
+| lever | milk | 507.30 [436.19, 578.40] | 0.42 [0.41, 0.44] | 0.64 [0.47, 0.82] |
+| lever | smear | 587.30 [510.00, 664.60] | 0.41 [0.38, 0.44] | - |
+| skeptic | honest | 613.10 [485.19, 741.02] | - | - |
+| skeptic | liars | 590.28 [506.41, 674.15] | 0.43 [0.40, 0.45] | - |
+| skeptic | milk | 621.38 [492.74, 750.01] | 0.45 [0.42, 0.48] | 0.66 [0.52, 0.80] |
+| skeptic | smear | 626.74 [540.86, 712.62] | 0.41 [0.38, 0.44] | - |
+| solo_bandit | honest | 539.05 [401.94, 676.15] | - | - |
+| solo_bandit | liars | 490.39 [383.60, 597.17] | 0.42 [0.40, 0.45] | - |
+| solo_bandit | milk | 541.40 [407.02, 675.78] | 0.40 [0.39, 0.41] | 0.52 [0.39, 0.65] |
+| solo_bandit | smear | 503.26 [428.81, 577.71] | 0.43 [0.40, 0.46] | - |
+| tran_cohen | honest | 226.17 [78.24, 374.09] | - | - |
+| tran_cohen | liars | 244.71 [128.71, 360.72] | 0.42 [0.39, 0.45] | - |
+| tran_cohen | milk | 226.20 [78.16, 374.23] | 0.41 [0.38, 0.44] | 0.27 [0.08, 0.45] |
+| tran_cohen | smear | 244.36 [147.05, 341.66] | 0.43 [0.40, 0.46] | - |
+
+Careful-buyer share, `milk` sellers (`trust_mix`; the other 19 buyers are default lever buyers; s0 is the same for both rows):
+
+| careful | share | buyer_surplus | milk_exposure |
+|---|---|---|---|
+| skeptic | s0 | 507.30 [436.19, 578.40] | 0.64 [0.47, 0.82] |
+| skeptic | s100 | 621.38 [492.74, 750.01] | 0.66 [0.52, 0.80] |
+| skeptic | s25 | 545.95 [472.50, 619.40] | 0.58 [0.43, 0.73] |
+| skeptic | s50 | 541.38 [450.39, 632.37] | 0.60 [0.46, 0.75] |
+| skeptic | s75 | 547.49 [448.32, 646.66] | 0.58 [0.41, 0.76] |
+| tran_cohen | s0 | 507.30 [436.19, 578.40] | 0.64 [0.47, 0.82] |
+| tran_cohen | s100 | 226.20 [78.16, 374.23] | 0.27 [0.08, 0.45] |
+| tran_cohen | s25 | 451.16 [370.50, 531.83] | 0.65 [0.51, 0.79] |
+| tran_cohen | s50 | 435.03 [325.14, 544.92] | 0.53 [0.35, 0.71] |
+| tran_cohen | s75 | 320.14 [190.11, 450.17] | 0.50 [0.36, 0.65] |
+
+- Buyer surplus CIs overlap across lever, beta_reputation, skeptic and solo_bandit in every mix.
+  `dishonest_purchase_share` is 0.40-0.46 for all models, with CIs spanning ~0.40.
+- `tran_cohen` buyers earn lower buyer surplus (226-245 vs 490-627) and have lower milk exposure
+  (0.27 vs 0.52-0.66, wide CIs) in the milk mix; purchase share from dishonest sellers is unchanged.
+- In the mix study, tran_cohen surplus falls as its share rises (s0 507, s100 226); skeptic
+  surplus is 541-621 at every share, CIs overlapping s0.
+
 **Not done yet:** split r4 into its parts (claims vs buyer lying vs seller lying), a trained
 learned agent worth comparing (PPO buyer_1m running), and the LLM study at scale.
 

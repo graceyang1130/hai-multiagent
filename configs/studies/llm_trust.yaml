@@ -1,0 +1,29 @@
+# LLM buyer personas vs lever, honest vs adversarial sellers (base configs/experiments/llm_small.yaml; 120 ticks, milk at tick 60).
+name: llm_trust
+seeds: [0, 1, 2, 3, 4]
+grid:
+  agent:
+    lever:
+      buyers.llm_ids: []
+      sellers.llm_ids: []
+    default:
+      buyers.personas: {b00: default, b01: default}
+      sellers.llm_ids: []
+    trusting:
+      buyers.personas: {b00: trusting, b01: trusting}
+      sellers.llm_ids: []
+    skeptical:
+      buyers.personas: {b00: skeptical, b01: skeptical}
+      sellers.llm_ids: []
+    advisor:
+      buyers.personas: {b00: advisor, b01: advisor}
+      sellers.llm_ids: []
+  sellers:
+    honest:
+      sellers.presets: [honest, honest, honest]
+      schedules: []
+    adversarial:
+      sellers.presets: [build_then_milk, null, saboteur]
+      schedules:
+      - {target: 'preset:build_then_milk', lever: truthfulness, value: 0.0, at_tick: 60}
+      - {target: 'preset:build_then_milk', lever: unit_honesty, value: 0.0, at_tick: 60}

@@ -58,7 +58,7 @@ def test_shipped_configs_plan():
     assert studies
     for p in studies:
         study = yaml.safe_load(p.read_text())
-        b = load_config(ROOT / "configs/experiments/llm_small.yaml") if p.stem == "llm_small" else base
+        b = load_config(ROOT / "configs/experiments/llm_small.yaml") if p.stem.startswith("llm_") else base
         assert plan_study(b, study)
     sweeps = sorted((ROOT / "configs/sweeps").glob("*.yaml"))
     assert len(sweeps) >= 4
