@@ -137,12 +137,13 @@ docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation p
 docs/superpowers/specs/2026-11-27-experiment-readiness-design.md   experiment-readiness design (settled decisions, studies, training)
 docs/superpowers/plans/2026-11-27-experiment-readiness.md   experiment-readiness plan (Tasks 1-11, done)
 docs/superpowers/specs/2026-11-29-trust-reputation-design.md   trust/reputation studies design (Q1-Q4, agents, metrics)
-docs/superpowers/plans/2026-11-29-trust-reputation.md   trust/reputation plan (Tasks 1-8, approved, not started)
+docs/superpowers/plans/2026-11-29-trust-reputation.md   trust/reputation plan (Tasks 1-8, done)
 hmarket/                  the simulator package
   run.py                  run one config: python -m hmarket.run --config ... --out ...
   sim/                    config, engine (clock/wakes/delivery/schedules), world, network,
                           population (lever ranges, presets), distributions, utility, reward
-  agents/                 lever buyer/seller, beliefs, factory, template text rendering
+  agents/                 lever buyer/seller, beliefs, factory, template text rendering,
+                          tran_cohen_buyer.py (Tran & Cohen reputation buyer)
   events/                 event schema, JSONL writer, ground-truth labels
   metrics/                market, deception, trust, diffusion, observer, outcomes (from logs)
   benchmarks/             welfare upper bound, markup, diffusion, QRE/EWA fits
@@ -151,19 +152,25 @@ hmarket/                  the simulator package
   data/dataset.py         transitions from event logs; train/heldout split by tag
   sweeps/                 run.py (LHS sweeps, held-out tags, index.csv), calibrate.py,
                           study.py (named conditions x seeds, gz logs)
-  analysis/               table.py: index.csv -> metrics.csv + summary.csv (means, CIs)
+  analysis/               table.py: index.csv -> metrics.csv + summary.csv (means, CIs);
+                          figures.py (trust figures -> paper/figures/)
   train/                  bc.py (behavior cloning), ppo.py (one learned agent), evaluate.py
                           (paired lever-vs-learned, eval.csv + eval_summary.json)
 configs/base.yaml         default config (mirrors SimConfig(); calibrated defaults)
 configs/presets.yaml      seller/buyer presets (honest, build_then_milk, saboteur, ...)
+configs/personas.yaml     LLM agent personas (system-prompt text, advisor flag)
 configs/benchmarks/       full_info, zero_intelligence, solo_bandit
 configs/sweeps/          example, diffusion, facetious, adversarial (LHS sweeps; *_200 = 200 points)
-configs/studies/         ablation (6 rungs), ablation_200 (200 seeds), llm_small (run with study.py)
+configs/studies/         ablation (6 rungs), ablation_200 (200 seeds), llm_small, trust_models,
+                          trust_mix, llm_trust, r4_split (run with study.py)
 configs/experiments/     llm_small.yaml (base config for the LLM study)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/calibration/summary.json   calibration grid results (force-added; results/ is ignored)
 scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch,
                           submit_all.sh (all real runs with dependencies)
+scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
+                          rebuilds the figures
+paper/figures/            PDF figures for the paper (trust_models_*, trust_mix_*)
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
 
@@ -197,7 +204,7 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
 - 2026-11-27 (later): **Oscar set up on the repo side** (`docs/oscar.md`, `scripts/oscar/`): ssh
   entry `oscar` with a shared connection (one Duo per session), rsync sync, uv venv, Slurm scripts
   for studies, PPO arrays and LLM studies.
-- 2026-11-30: **Trust and reputation plan approved, not started.** Focus: trust and reputation; the
+- 2026-11-30: **Trust and reputation plan approved (done, see the last entry).** Focus: trust and reputation; the
   takeaway comes from the runs. Design `docs/superpowers/specs/2026-11-29-trust-reputation-design.md`,
   plan `docs/superpowers/plans/2026-11-29-trust-reputation.md` (8 tasks: per-id populations and
   personas, Tran & Cohen buyer, trust metrics, grid studies, LLM advisor, study configs + local
@@ -210,7 +217,7 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   diffusion 9807320, facetious 9807321, adversarial 9807322; LLM study 9807323 (qwen2.5:7b-instruct,
   pulled to scratch). Fixes: `llm_study.sbatch` model folder, pinned module, `set -u`, 6 h,
   `OVERWRITE`. **Next session:** check jobs and pull results (`docs/oscar.md` section 6), then
-  README numbers. The trust/reputation plan (above) is still not started.
+  README numbers.
 - 2026-11-30 (later): **Lie labels fixed (R39)**: faithful forwards had counted as lies (truthful
   r3 lie_rate 0.38, now 0). Table adds `lie_rate_<kind>` and `paired.csv`. 200-seed ablation and
   200-point sweeps ran on Oscar (~10 min each on 32 cores); findings in README "Where we are"
@@ -218,3 +225,13 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   lying raises buyer surplus). `adversarial_200` (job 9811819) was still running when Oscar's
   login node failed; pull it next session. **Next:** split r4 (claims vs buyer vs seller lying),
   test the herding hypothesis, learned seller PPO, the trust/reputation plan.
+- 2026-11-30 (evening): **Trust/reputation plan done (Tasks 1-8).** Per-id populations and
+  personas, Tran & Cohen buyer, `agent_final` + trust metrics (R40), grid studies, LLM advisor,
+  local results and figures (`paper/figures/`), docs. **r4 split (200 seeds):** the r3 -> r4
+  buyer-surplus gain (+153) comes from buyer lying (+137 [93, 180]); seller claims and seller
+  lying do not move it. Buyers lie downward (98%), making beliefs pessimistic and buyers pickier
+  on price (tacit buyer-side collusion); the herding hypothesis is rejected (README).
+  `adversarial_200`: sabotage and skepticism levers have no detectable effect. **Pending on
+  Oscar:** pull PPO buyer_1m seeds 0, 1, 4 and the seller PPO runs (jobs 9815693, 9815694), run
+  `llm_trust` on 7B and the milk/smear PPO evaluations (`docs/oscar.md` section 6). **Next:** mixed
+  market test (do individual liars gain at truth-tellers' expense?), paper draft (due Dec 11).

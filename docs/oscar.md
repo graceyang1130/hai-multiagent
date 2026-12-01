@@ -78,7 +78,7 @@ Submit from `~/hai-multiagent` (`ssh oscar 'cd hai-multiagent && sbatch ...'`). 
 | `study.sbatch STUDY OUT [BASE]` | batch, 16 cores | `sweeps.study` then `analysis.table` |
 | `train.sbatch NAME [CONFIG] [AGENT] [STEPS] [INIT]` | batch, 2 cores, array 0-4 | PPO seed = array index, then evaluate on seeds 100..119 |
 | `llm_study.sbatch [STUDY] [OUT] [MODEL] [BASE]` | gpu, 1 GPU | Ollama in-job, `OUT/base.yaml` with `llm.model`, ping, study, table |
-| `submit_all.sh` (run with `bash`, not `sbatch`) | n/a | Submits all of section 6 step 4 with dependencies; prints job ids |
+| `submit_all.sh` (run with `bash`, not `sbatch`) | n/a | Submits the original real runs (section 6, first table) with dependencies; prints job ids |
 
 Sweeps, calibration and BC have no script of their own; use `--wrap`:
 
@@ -94,6 +94,19 @@ sbatch scripts/oscar/study.sbatch configs/studies/ablation.yaml results/ablation
 sbatch -c 4 -t 2:00:00 -o results/slurm/%x-%j.out --wrap 'source scripts/oscar/env.sh && python -m hmarket.train.bc --runs results/ablation/index.csv --role buyer --config configs/train/buyer.yaml --out results/train/bc'
 sbatch scripts/oscar/train.sbatch buyer_1m configs/train/buyer.yaml b00 1000000 results/train/bc/model.zip
 ```
+
+Operational notes:
+
+- **Multi-line commands:** sent as `ssh oscar '...'` from Claude's shell, newlines arrive collapsed
+  into spaces (a `W=...` assignment then expanded empty; job 9815692 ran system Python and failed
+  with "No module named numpy"). Put multi-line scripts in a file, `scp` it, then run it, or keep
+  remote commands on one line joined with `&&` or `;`.
+- **Connection drops:** on 2026-11-30 ~19:00 EST the ssh master died and new connections were
+  refused ("Connection refused" on port 22). Jobs keep running. Wait and retry, check
+  `nc -vz ssh.ccv.brown.edu 22`, use Open OnDemand (https://ood.ccv.brown.edu) for a shell,
+  `sshcampus.ccv.brown.edu` on campus or VPN, then support@ccv.brown.edu.
+- **Queue wait:** 32-core jobs can queue for hours when the cluster is busy; 8-core jobs started
+  within ~15 min. Ask for 8 cores unless the study needs more.
 
 Chain jobs with `--dependency=afterok:<jobid>`. Watch them with `myq` (or `squeue -u $USER`),
 and cancel with `scancel <jobid>`.
@@ -168,14 +181,51 @@ always predicting the most common action.
 | ablation_200 (6 x 200) | 9811816 | done, 12 min; pulled | `results/ablation_200` |
 | diffusion_200 (200 x 3) | 9811817 | done, 8 min; pulled | `results/diffusion_200` |
 | facetious_200 (200 x 3) | 9811818 | done, 7 min; pulled | `results/facetious_200` |
-| adversarial_200 (200 x 3) | 9811819 | running at last check; pull next session | `results/adversarial_200` |
+| adversarial_200 (200 x 3) | 9811819 | done; pulled | `results/adversarial_200` |
+
+Later 2026-11-30:
+
+| Job | Id | State | Output |
+|---|---|---|---|
+| r4_split (200 seeds) | 9815806 | done, 20 min (resubmitted at 8 cores after a 32-core job queued for hours); pulled | `results/r4_split` |
+| retable of ablation_200 + diffusion_200 (demand metrics) | 9815807 | done; pulled | `results/ablation_200`, `results/diffusion_200` |
+| PPO buyer_1m seeds 2, 3 | 9807319_[2,3] | done (~4 h 20 min each); results not pulled | `results/train/buyer_1m/seed{2,3}` |
+| PPO buyer_1m seeds 0, 1, 4 | 9807319_[0,1,4] | still running when the connection dropped | `results/train/buyer_1m/seed{0,1,4}` |
+| PPO seller_s3_1m (s3 = scam seller, 25% duds) | 9815693_[0-4] | submitted ~17:50 EST, 10 h limit; expect ~00:15 | `results/train/seller_s3_1m` |
+| PPO seller_s0_1m (s0 = high-quality seller) | 9815694_[0-4] | same | `results/train/seller_s0_1m` |
+
+Seller PPO is from scratch (no BC), 1M steps each; it ran at ~140 steps/s on the laptop (buyer
+~200), so ~6 h on Oscar. `adversarial_200` (600 runs) showed no sabotage or skepticism effect on
+buyer surplus or seller profit.
 
 Login node `login010` twice answered every command with `No user exists for uid 140626494` (CCV
 side). Fix: `ssh -O exit oscar; ssh -fN oscar` (user) to get a fresh session.
 
+**Trust runs (not yet run).** The seller PPO runs are already submitted (table above); do not
+add another s0 run. Remaining:
+
+```bash
+# LLM trust study on 7B (6 h limit; 1 GPU)
+sbatch scripts/oscar/llm_study.sbatch configs/studies/llm_trust.yaml results/llm_trust qwen2.5:7b-instruct
+# PPO buyer in the milk and smear markets: evaluate a trained model with the mix overridden
+# (--set takes dotted key=value pairs, values parsed as YAML; milk copies trust_mix's milk cell)
+python -m hmarket.train.evaluate --model results/train/buyer_1m/seed2/ppo/model.zip --agent b00 \
+    --config configs/train/buyer.yaml --seeds 100..119 --out results/train/buyer_1m/seed2/eval_milk \
+    --set 'sellers.presets=[build_then_milk, build_then_milk, honest, honest, honest]' \
+    'schedules=[{target: "preset:build_then_milk", lever: truthfulness, value: 0.0, at_tick: 180}, {target: "preset:build_then_milk", lever: unit_honesty, value: 0.0, at_tick: 180}]'
+python -m hmarket.train.evaluate --model results/train/buyer_1m/seed2/ppo/model.zip --agent b00 \
+    --config configs/train/buyer.yaml --seeds 100..119 --out results/train/buyer_1m/seed2/eval_smear \
+    --set 'sellers.presets=[honest, honest, honest, saboteur, saboteur]' 'schedules=[]'
+```
+
+Wrap each `evaluate` in `sbatch -p batch -c 2 -t 0:30:00 --wrap 'source scripts/oscar/env.sh && ...'`
+(about 4 min per 20-seed evaluation). To train a buyer against a different mix, pass a config copy
+to `train.sbatch` (`sbatch scripts/oscar/train.sbatch NAME CONFIG b00 1000000`).
+
 **Next session:**
 1. `ssh -fN oscar` (user), then `ssh oscar 'sacct -X -u $USER -S 2026-11-30 -o JobID,JobName,State,Elapsed'`.
 2. For each failure: read `results/slurm/<name>-<id>.out`, fix, re-sync, resubmit that job only.
-3. `scripts/oscar/pull.sh <subdir>` for each output above. Put the numbers in README "Where we
+3. `scripts/oscar/pull.sh <subdir>` for each output above, including `train/buyer_1m` (seeds 0-4),
+   `train/seller_s3_1m` and `train/seller_s0_1m`, then run the trust runs above. Put the numbers in README "Where we
    are" and update CLAUDE.md Status.
 4. To redo everything from scratch: `ssh oscar 'cd hai-multiagent && bash scripts/oscar/submit_all.sh'`.
