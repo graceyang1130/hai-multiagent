@@ -190,8 +190,8 @@ Later 2026-11-30:
 | r4_split (200 seeds) | 9815806 | done, 20 min (resubmitted at 8 cores after a 32-core job queued for hours); pulled | `results/r4_split` |
 | retable of ablation_200 + diffusion_200 (demand metrics) | 9815807 | done; pulled | `results/ablation_200`, `results/diffusion_200` |
 | PPO buyer_1m seeds 0-4 | 9807319_[0-4] | done (4 h 19 min to 4 h 31 min each); pulled | `results/train/buyer_1m/seed*` |
-| PPO seller_s3_1m (s3 = scam seller, 25% duds) | 9815693_[0-4] | submitted ~17:50 EST, 10 h limit; ~5 h 25 min each | `results/train/seller_s3_1m` |
-| PPO seller_s0_1m (s0 = high-quality seller) | 9815694_[0-4] | same; ~5 h each | `results/train/seller_s0_1m` |
+| PPO seller_s3_1m (s3 = scam seller, 25% duds) | 9815693_[0-4] | done, 5 h 25 min to 6 h 18 min each; pulled | `results/train/seller_s3_1m` |
+| PPO seller_s0_1m (s0 = high-quality seller) | 9815694_[0-4] | done, 4 h 55 min to 5 h 36 min each; pulled | `results/train/seller_s0_1m` |
 
 Seller PPO is from scratch (no BC), 1M steps each; it ran at ~140 steps/s on the laptop (buyer
 ~200), so ~6 h on Oscar. `adversarial_200` (600 runs) showed no sabotage or skepticism effect on

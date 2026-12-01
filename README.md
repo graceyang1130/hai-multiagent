@@ -280,8 +280,30 @@ adjacent condition. Same-seed differences, 95% CI; * = CI excludes 0.
     (`liar_payoff`), so the learned buyer's own gain is probably mostly patience. This hasn't been
     tested with its gossip switched off.
 
-**Not done yet:** the PPO sellers and the 7B `llm_trust` study are running on Oscar
-(`docs/oscar.md` section 6).
+- **Learned sellers (PPO, 1M steps from scratch, 5 training seeds; `results/train/seller_{s3,s0}_1m`).**
+  Same paired design: the seller slot is either lever or learned, on 20 held-out seeds in the
+  default market.
+
+  | slot | lever profit | learned profit | learned − lever | buyer surplus change | price-value corr change |
+  |---|---|---|---|---|---|
+  | s3 (scam, 25% duds) | 158.4 | 230.8 | +72.4 [46.3, 98.6] * | -20 [-80, 41] | -0.07 [-0.10, -0.04] * |
+  | s0 (high quality) | 170.9 | 226.9 | +56.1 [35.4, 76.8] * | -12 [-59, 35] | +0.01 [-0.03, 0.04] |
+
+  Every training seed wins (s3: +66 to +79; s0: +50 to +61). How it wins (training seed 0,
+  8 runs re-run locally):
+  - **Higher prices, fewer units.** s3 charges 10.9 vs 8.6 for units worth about 10.3-10.7 (the
+    lever seller undercuts value) and sells 43 vs 50 units. s0 charges 13.1 vs 10.8. At unit
+    cost 5, that margin accounts for the whole profit gain: (10.9-5)x42.6 ≈ 251 vs
+    (8.6-5)x49.5 ≈ 179.
+  - **Maximal messaging.** It reprices 4x as often and sends 8x as many listing claims, 78% of
+    them inflated (lever: 31% for s3, 12% for s0). It also sends sabotage against rivals about
+    20x as often. Since `adversarial_200` found that sabotage moves no welfare, the sabotage is
+    probably a free action, not the source of the gain; this hasn't been tested with messaging
+    switched off.
+  - Buyer surplus doesn't fall detectably, but the scam seller's prices track quality less
+    (lower price-value correlation).
+
+**Not done yet:** the 7B `llm_trust` study is running on Oscar (`docs/oscar.md` section 6).
 
 ## How a run works
 

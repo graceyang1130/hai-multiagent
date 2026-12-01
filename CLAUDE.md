@@ -242,4 +242,9 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   and smear mixes, and neither attack hurts it (`scripts/oscar/submit_trust.sh`). Runs are
   reproducible within one platform only (macOS vs Linux floats differ; decisions.md parked issues).
   **Running on Oscar:** `llm_trust` 7B (job 9833413, ~5 h; rerun with `OVERWRITE=1` if it times
-  out) and seller PPO seller_s3_1m / seller_s0_1m (partly done; not yet pulled).
+  out).
+- 2026-12-01: **Learned sellers.** PPO sellers beat the lever seller in their slot: s3 (scam) +72
+  [46, 99] profit, s0 (high quality) +56 [35, 77], on every training seed. They do it with
+  higher prices and fewer units, plus maximal claims (78% inflated) and sabotage. Buyer surplus
+  isn't detectably lower; s3 lowers price-value correlation (README). **Next:** pull `llm_trust`
+  when job 9833413 ends, then the paper draft (due Dec 11).
