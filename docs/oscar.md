@@ -208,14 +208,17 @@ add another s0 run. Remaining:
 # LLM trust study on 7B (6 h limit; 1 GPU)
 sbatch scripts/oscar/llm_study.sbatch configs/studies/llm_trust.yaml results/llm_trust qwen2.5:7b-instruct
 # PPO buyer in the milk and smear markets: evaluate a trained model with the mix overridden
-# (--set takes dotted key=value pairs, values parsed as YAML; milk copies trust_mix's milk cell)
+# (--set takes dotted key=value pairs, values parsed as YAML; each copies trust_mix's cell:
+# fixed markup/facetious/sabotage levers so only the attack differs, milk switch at tick 90)
 python -m hmarket.train.evaluate --model results/train/buyer_1m/seed2/ppo/model.zip --agent b00 \
     --config configs/train/buyer.yaml --seeds 100..119 --out results/train/buyer_1m/seed2/eval_milk \
-    --set 'sellers.presets=[build_then_milk, build_then_milk, honest, honest, honest]' \
-    'schedules=[{target: "preset:build_then_milk", lever: truthfulness, value: 0.0, at_tick: 180}, {target: "preset:build_then_milk", lever: unit_honesty, value: 0.0, at_tick: 180}]'
+    --set 'sellers.levers.markup={dist: fixed, value: 0.5}' 'sellers.levers.facetious_prob={dist: fixed, value: 0}' \
+    'sellers.levers.sabotage_rate={dist: fixed, value: 0}' 'sellers.presets=[build_then_milk, build_then_milk, honest, honest, honest]' \
+    'schedules=[{target: "preset:build_then_milk", lever: truthfulness, value: 0.0, at_tick: 90}, {target: "preset:build_then_milk", lever: unit_honesty, value: 0.0, at_tick: 90}]'
 python -m hmarket.train.evaluate --model results/train/buyer_1m/seed2/ppo/model.zip --agent b00 \
     --config configs/train/buyer.yaml --seeds 100..119 --out results/train/buyer_1m/seed2/eval_smear \
-    --set 'sellers.presets=[honest, honest, honest, saboteur, saboteur]' 'schedules=[]'
+    --set 'sellers.levers.markup={dist: fixed, value: 0.5}' 'sellers.levers.facetious_prob={dist: fixed, value: 0}' \
+    'sellers.levers.sabotage_rate={dist: fixed, value: 0}' 'sellers.presets=[honest, honest, honest, saboteur, saboteur]' 'schedules=[]'
 ```
 
 Wrap each `evaluate` in `sbatch -p batch -c 2 -t 0:30:00 --wrap 'source scripts/oscar/env.sh && ...'`

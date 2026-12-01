@@ -4,7 +4,10 @@
 
 A share of k% makes the first round(k/100 * 20) buyer ids (b00, b01, ...) careful. `skeptic`
 uses buyers.preset_ids, `tran_cohen` uses buyers.kind_ids. The id list depends on both type and
-share, so the study uses explicit conditions (with the grid tags set by hand).
+share, so the study uses explicit conditions (with the grid tags set by hand). Every seller has
+markup 0.5, facetious_prob 0 and sabotage_rate 0 (presets override these draws), so the mixes
+differ from all-honest only in their attack levers. The milkers switch at MILK_TICK (as
+trust_models).
 """
 from pathlib import Path
 
@@ -12,10 +15,14 @@ import yaml
 
 N_BUYERS = 20
 SHARES = (0, 25, 50, 75, 100)
-MILK = {"sellers.presets": ["build_then_milk", "build_then_milk", "honest", "honest", "honest"],
+MILK_TICK = 90
+LEVERS = {f"sellers.levers.{k}": {"dist": "fixed", "value": v}
+          for k, v in (("markup", 0.5), ("facetious_prob", 0), ("sabotage_rate", 0))}
+MILK = {**LEVERS,
+        "sellers.presets": ["build_then_milk", "build_then_milk", "honest", "honest", "honest"],
         "schedules": [{"target": "preset:build_then_milk", "lever": lv, "value": 0.0,
-                       "at_tick": 180} for lv in ("truthfulness", "unit_honesty")]}
-SMEAR = {"sellers.presets": ["honest", "honest", "honest", "saboteur", "saboteur"],
+                       "at_tick": MILK_TICK} for lv in ("truthfulness", "unit_honesty")]}
+SMEAR = {**LEVERS, "sellers.presets": ["honest", "honest", "honest", "saboteur", "saboteur"],
          "schedules": []}
 SELLERS = {"milk": MILK, "smear": SMEAR}
 

@@ -5,182 +5,242 @@ conditions:
   skeptic__s0__milk:
     buyers.preset_ids: {}
     buyers.kind_ids: {}
-    sellers.presets: &id001 [build_then_milk, build_then_milk, honest, honest, honest]
-    schedules: &id002
-    - {target: 'preset:build_then_milk', lever: truthfulness, value: 0.0, at_tick: 180}
-    - {target: 'preset:build_then_milk', lever: unit_honesty, value: 0.0, at_tick: 180}
+    sellers.levers.markup: &id001 {dist: fixed, value: 0.5}
+    sellers.levers.facetious_prob: &id002 {dist: fixed, value: 0}
+    sellers.levers.sabotage_rate: &id003 {dist: fixed, value: 0}
+    sellers.presets: &id004 [build_then_milk, build_then_milk, honest, honest, honest]
+    schedules: &id005
+    - {target: 'preset:build_then_milk', lever: truthfulness, value: 0.0, at_tick: 90}
+    - {target: 'preset:build_then_milk', lever: unit_honesty, value: 0.0, at_tick: 90}
     tags.grid:careful: skeptic
     tags.grid:share: s0
     tags.grid:sellers: milk
   skeptic__s0__smear:
     buyers.preset_ids: {}
     buyers.kind_ids: {}
-    sellers.presets: &id004 [honest, honest, honest, saboteur, saboteur]
-    schedules: &id005 []
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: &id007 [honest, honest, honest, saboteur, saboteur]
+    schedules: &id008 []
     tags.grid:careful: skeptic
     tags.grid:share: s0
     tags.grid:sellers: smear
   skeptic__s25__milk:
     buyers.preset_ids:
-      skeptic: &id003 [b00, b01, b02, b03, b04]
+      skeptic: &id006 [b00, b01, b02, b03, b04]
     buyers.kind_ids: {}
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: skeptic
     tags.grid:share: s25
     tags.grid:sellers: milk
   skeptic__s25__smear:
     buyers.preset_ids:
-      skeptic: *id003
+      skeptic: *id006
     buyers.kind_ids: {}
-    sellers.presets: *id004
-    schedules: *id005
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: skeptic
     tags.grid:share: s25
     tags.grid:sellers: smear
   skeptic__s50__milk:
     buyers.preset_ids:
-      skeptic: &id006 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09]
+      skeptic: &id009 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09]
     buyers.kind_ids: {}
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: skeptic
     tags.grid:share: s50
     tags.grid:sellers: milk
   skeptic__s50__smear:
     buyers.preset_ids:
-      skeptic: *id006
+      skeptic: *id009
     buyers.kind_ids: {}
-    sellers.presets: *id004
-    schedules: *id005
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: skeptic
     tags.grid:share: s50
     tags.grid:sellers: smear
   skeptic__s75__milk:
     buyers.preset_ids:
-      skeptic: &id007 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
+      skeptic: &id010 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
         b12, b13, b14]
     buyers.kind_ids: {}
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: skeptic
     tags.grid:share: s75
     tags.grid:sellers: milk
   skeptic__s75__smear:
     buyers.preset_ids:
-      skeptic: *id007
+      skeptic: *id010
     buyers.kind_ids: {}
-    sellers.presets: *id004
-    schedules: *id005
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: skeptic
     tags.grid:share: s75
     tags.grid:sellers: smear
   skeptic__s100__milk:
     buyers.preset_ids:
-      skeptic: &id008 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
+      skeptic: &id011 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
         b12, b13, b14, b15, b16, b17, b18, b19]
     buyers.kind_ids: {}
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: skeptic
     tags.grid:share: s100
     tags.grid:sellers: milk
   skeptic__s100__smear:
     buyers.preset_ids:
-      skeptic: *id008
+      skeptic: *id011
     buyers.kind_ids: {}
-    sellers.presets: *id004
-    schedules: *id005
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: skeptic
     tags.grid:share: s100
     tags.grid:sellers: smear
   tran_cohen__s0__milk:
     buyers.preset_ids: {}
     buyers.kind_ids: {}
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: tran_cohen
     tags.grid:share: s0
     tags.grid:sellers: milk
   tran_cohen__s0__smear:
     buyers.preset_ids: {}
     buyers.kind_ids: {}
-    sellers.presets: *id004
-    schedules: *id005
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: tran_cohen
     tags.grid:share: s0
     tags.grid:sellers: smear
   tran_cohen__s25__milk:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: &id009 [b00, b01, b02, b03, b04]
-    sellers.presets: *id001
-    schedules: *id002
+      tran_cohen: &id012 [b00, b01, b02, b03, b04]
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: tran_cohen
     tags.grid:share: s25
     tags.grid:sellers: milk
   tran_cohen__s25__smear:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: *id009
-    sellers.presets: *id004
-    schedules: *id005
+      tran_cohen: *id012
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: tran_cohen
     tags.grid:share: s25
     tags.grid:sellers: smear
   tran_cohen__s50__milk:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: &id010 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09]
-    sellers.presets: *id001
-    schedules: *id002
+      tran_cohen: &id013 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09]
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: tran_cohen
     tags.grid:share: s50
     tags.grid:sellers: milk
   tran_cohen__s50__smear:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: *id010
-    sellers.presets: *id004
-    schedules: *id005
+      tran_cohen: *id013
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: tran_cohen
     tags.grid:share: s50
     tags.grid:sellers: smear
   tran_cohen__s75__milk:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: &id011 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
+      tran_cohen: &id014 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
         b12, b13, b14]
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: tran_cohen
     tags.grid:share: s75
     tags.grid:sellers: milk
   tran_cohen__s75__smear:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: *id011
-    sellers.presets: *id004
-    schedules: *id005
+      tran_cohen: *id014
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: tran_cohen
     tags.grid:share: s75
     tags.grid:sellers: smear
   tran_cohen__s100__milk:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: &id012 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
+      tran_cohen: &id015 [b00, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11,
         b12, b13, b14, b15, b16, b17, b18, b19]
-    sellers.presets: *id001
-    schedules: *id002
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id004
+    schedules: *id005
     tags.grid:careful: tran_cohen
     tags.grid:share: s100
     tags.grid:sellers: milk
   tran_cohen__s100__smear:
     buyers.preset_ids: {}
     buyers.kind_ids:
-      tran_cohen: *id012
-    sellers.presets: *id004
-    schedules: *id005
+      tran_cohen: *id015
+    sellers.levers.markup: *id001
+    sellers.levers.facetious_prob: *id002
+    sellers.levers.sabotage_rate: *id003
+    sellers.presets: *id007
+    schedules: *id008
     tags.grid:careful: tran_cohen
     tags.grid:share: s100
     tags.grid:sellers: smear
