@@ -207,7 +207,8 @@ facetious and sabotage levers, so only the attack differs, with the milk switch 
 
 | Job | Id | State | Output |
 |---|---|---|---|
-| llm_trust (qwen2.5:7b-instruct, 6 h limit) | 9833413 | running | `results/llm_trust` |
+| llm_trust (qwen2.5:7b-instruct, 6 h limit; ~35 min per LLM run, 4 at a time) | 9833413 | running; likely times out | `results/llm_trust` |
+| llm_trust resume (`OVERWRITE=1`, afterany 9833413; finished calls replay from `.llm_cache`) | 9838145 | pending | `results/llm_trust` |
 | evals honest/milk/smear x seeds 0-4 | 9833414-9833428 | done, ~4 min each; pulled | `results/train/buyer_1m/seed*/eval_{honest,milk,smear}` |
 | evals default x seeds 0-4 | 9833522-9833526 | done; pulled; identical to the `eval` from train.sbatch | `results/train/buyer_1m/seed*/eval_default` |
 

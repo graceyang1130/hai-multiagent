@@ -241,7 +241,7 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   mostly downward), which raises other buyers' surplus. It wins by +40 to +47 in the honest, milk
   and smear mixes, and neither attack hurts it (`scripts/oscar/submit_trust.sh`). Runs are
   reproducible within one platform only (macOS vs Linux floats differ; decisions.md parked issues).
-  **Running on Oscar:** `llm_trust` 7B (job 9833413, ~5 h; rerun with `OVERWRITE=1` if it times
+  **Running on Oscar:** `llm_trust` 7B (job 9833413, then cache-replay resume 9838145 if it times
   out).
 - 2026-12-01: **Learned sellers.** PPO sellers beat the lever seller in their slot: s3 (scam) +72
   [46, 99] profit, s0 (high quality) +56 [35, 77], on every training seed. They do it with
