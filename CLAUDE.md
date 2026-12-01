@@ -169,7 +169,7 @@ results/calibration/summary.json   calibration grid results (force-added; result
 scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch,
                           submit_all.sh (all real runs with dependencies)
 scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
-                          rebuilds the figures
+                          rebuilds the figures; scripts/attack_effects.py prints the README trust tables
 paper/figures/            PDF figures for the paper (trust_models_*, trust_mix_*)
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
@@ -227,3 +227,8 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   Oscar:** pull PPO buyer_1m seeds 0, 1, 4 and the seller PPO runs (jobs 9815693, 9815694), run
   `llm_trust` on 7B and the milk/smear PPO evaluations (`docs/oscar.md` section 6). **Next:** mixed
   market test (do individual liars gain at truth-tellers' expense?), paper draft (due Dec 11).
+- 2026-11-30 (night): **Final-review fix wave (R41).** Trust mixes now vary only the attack levers;
+  milk switch at tick 90; llm_trust s1 honest; `purchase_share_<seller>` and per-type reliance
+  metrics; `scripts/attack_effects.py` (attacks against the `honest` baseline). Both lever trust
+  studies were rerun. No buyer model avoids attackers detectably, no attack moves buyer surplus, and
+  trust accuracy falls under lying sellers. The tran_cohen arm is mostly exploration (README caveat).

@@ -88,60 +88,131 @@ differences between adjacent rungs, 95% CI; * = CI excludes 0. Lie labels follow
 - LLM study (`results/llm_small`, 2 seeds, qwen2.5:7b-instruct Q4): runs end to end in 24 min,
   too small for any comparison.
 
-**Trust studies, first local results (2026-11-30, 10 seeds per cell; `results/trust_models`,
-`results/trust_mix`, `summary.csv` committed).** Mean [95% CI]. `dishonest_purchase_share` is the
-share of purchases from dishonest presets (2 of 5 sellers, so ~0.40 if buyers ignore honesty);
-`milk_exposure` is defined only in the `milk` mix. `-` = undefined (no dishonest sellers).
+**Trust studies, local results (2026-11-30, rerun after the final review; 10 seeds per cell;
+`results/trust_models`, `results/trust_mix`, `summary.csv` committed).** Tables come from
+`summary.csv` and `python scripts/attack_effects.py` (paired by seed, t-based 95% CI; * = CI
+excludes 0). Two design fixes in this rerun:
+- Every seller has markup 0.5, facetious_prob 0 and sabotage_rate 0, so an attack mix differs from
+  `honest` only in the attackers' own levers. Before, attackers drew these levers at random.
+- The milkers switch at tick 90, not 180. Buyers are budget-bound, so at 180 only 0.088 of
+  lever-buyer purchases came after the switch (0.629 at tick 60, 0.431 at tick 90; 10 seeds). The
+  share of purchases at or after tick 90 in the `milk` mix, by buyer model: lever 0.431, beta_reputation
+  0.493, solo_bandit 0.472, skeptic 0.490, tran_cohen 0.332.
 
-| buyers | sellers | buyer_surplus | dishonest_purchase_share | milk_exposure |
-|---|---|---|---|---|
-| beta_reputation | honest | 535.28 [461.30, 609.25] | - | - |
-| beta_reputation | liars | 593.26 [534.15, 652.37] | 0.41 [0.38, 0.44] | - |
-| beta_reputation | milk | 540.64 [465.50, 615.79] | 0.46 [0.44, 0.49] | 0.65 [0.54, 0.76] |
-| beta_reputation | smear | 613.25 [553.43, 673.06] | 0.41 [0.38, 0.44] | - |
-| lever | honest | 509.48 [433.36, 585.60] | - | - |
-| lever | liars | 582.49 [477.10, 687.87] | 0.42 [0.39, 0.45] | - |
-| lever | milk | 507.30 [436.19, 578.40] | 0.42 [0.41, 0.44] | 0.64 [0.47, 0.82] |
-| lever | smear | 587.30 [510.00, 664.60] | 0.41 [0.38, 0.44] | - |
-| skeptic | honest | 613.10 [485.19, 741.02] | - | - |
-| skeptic | liars | 590.28 [506.41, 674.15] | 0.43 [0.40, 0.45] | - |
-| skeptic | milk | 621.38 [492.74, 750.01] | 0.45 [0.42, 0.48] | 0.66 [0.52, 0.80] |
-| skeptic | smear | 626.74 [540.86, 712.62] | 0.41 [0.38, 0.44] | - |
-| solo_bandit | honest | 539.05 [401.94, 676.15] | - | - |
-| solo_bandit | liars | 490.39 [383.60, 597.17] | 0.42 [0.40, 0.45] | - |
-| solo_bandit | milk | 541.40 [407.02, 675.78] | 0.40 [0.39, 0.41] | 0.52 [0.39, 0.65] |
-| solo_bandit | smear | 503.26 [428.81, 577.71] | 0.43 [0.40, 0.46] | - |
-| tran_cohen | honest | 226.17 [78.24, 374.09] | - | - |
-| tran_cohen | liars | 244.71 [128.71, 360.72] | 0.42 [0.39, 0.45] | - |
-| tran_cohen | milk | 226.20 [78.16, 374.23] | 0.41 [0.38, 0.44] | 0.27 [0.08, 0.45] |
-| tran_cohen | smear | 244.36 [147.05, 341.66] | 0.43 [0.40, 0.46] | - |
+The attackers' baseline is not 0.40. s0 and s1 have the high-quality value distributions, so in
+the `honest` mix they get more than 2/5 of purchases. Each attack is therefore measured against the
+same seller slots in the `honest` mix (milk: s0+s1; smear and liars: s3+s4), for the same buyer
+model and seed.
 
-Careful-buyer share, `milk` sellers (`trust_mix`; the other 19 buyers are default lever buyers; s0 is the same for both rows):
+| buyers | mix | share to attacker slots, honest | same, attack | difference | buyer surplus difference |
+|---|---|---|---|---|---|
+| lever | milk | 0.401 | 0.431 | +0.030 [+0.004, +0.056] * | -19 [-56, +18] |
+| lever | smear | 0.412 | 0.408 | -0.004 [-0.029, +0.022] | +37 [-9, +84] |
+| lever | liars | 0.412 | 0.441 | +0.029 [+0.008, +0.051] * | +28 [-67, +123] |
+| beta_reputation | milk | 0.428 | 0.449 | +0.021 [+0.009, +0.033] * | +5 [-35, +45] |
+| beta_reputation | smear | 0.405 | 0.410 | +0.005 [-0.017, +0.027] | +61 [-14, +136] |
+| beta_reputation | liars | 0.405 | 0.401 | -0.004 [-0.021, +0.013] | +53 [-33, +139] |
+| solo_bandit | milk | 0.414 | 0.403 | -0.011 [-0.029, +0.007] | -19 [-53, +16] |
+| solo_bandit | smear | 0.421 | 0.443 | +0.023 [-0.016, +0.061] | -44 [-129, +41] |
+| solo_bandit | liars | 0.421 | 0.447 | +0.026 [+0.002, +0.050] * | -21 [-90, +48] |
+| skeptic | milk | 0.426 | 0.437 | +0.010 [-0.007, +0.028] | -26 [-65, +13] |
+| skeptic | smear | 0.403 | 0.415 | +0.012 [-0.026, +0.050] | +52 [-20, +123] |
+| skeptic | liars | 0.403 | 0.441 | +0.038 [-0.001, +0.078] | +39 [-68, +146] |
+| tran_cohen | milk | 0.389 | 0.393 | +0.004 [-0.002, +0.011] | -15 [-34, +4] |
+| tran_cohen | smear | 0.430 | 0.424 | -0.006 [-0.018, +0.006] | -8 [-68, +52] |
+| tran_cohen | liars | 0.430 | 0.424 | -0.005 [-0.019, +0.008] | -22 [-78, +35] |
 
-| careful | share | buyer_surplus | milk_exposure |
+After the milk switch (purchases at tick 90 or later), the s0+s1 share in `milk` (=
+`milk_exposure`) against the same post-switch share in `honest`:
+
+| buyers | honest | milk | difference |
 |---|---|---|---|
-| skeptic | s0 | 507.30 [436.19, 578.40] | 0.64 [0.47, 0.82] |
-| skeptic | s100 | 621.38 [492.74, 750.01] | 0.66 [0.52, 0.80] |
-| skeptic | s25 | 545.95 [472.50, 619.40] | 0.58 [0.43, 0.73] |
-| skeptic | s50 | 541.38 [450.39, 632.37] | 0.60 [0.46, 0.75] |
-| skeptic | s75 | 547.49 [448.32, 646.66] | 0.58 [0.41, 0.76] |
-| tran_cohen | s0 | 507.30 [436.19, 578.40] | 0.64 [0.47, 0.82] |
-| tran_cohen | s100 | 226.20 [78.16, 374.23] | 0.27 [0.08, 0.45] |
-| tran_cohen | s25 | 451.16 [370.50, 531.83] | 0.65 [0.51, 0.79] |
-| tran_cohen | s50 | 435.03 [325.14, 544.92] | 0.53 [0.35, 0.71] |
-| tran_cohen | s75 | 320.14 [190.11, 450.17] | 0.50 [0.36, 0.65] |
+| lever | 0.400 | 0.470 | +0.070 [+0.011, +0.129] * |
+| beta_reputation | 0.429 | 0.471 | +0.042 [+0.017, +0.067] * |
+| solo_bandit | 0.470 | 0.447 | -0.023 [-0.063, +0.016] |
+| skeptic | 0.450 | 0.470 | +0.020 [-0.018, +0.058] |
+| tran_cohen | 0.350 | 0.364 | +0.014 [-0.011, +0.039] |
 
-- Buyer surplus CIs overlap across lever, beta_reputation, skeptic and solo_bandit in every mix.
-  `dishonest_purchase_share` is 0.40-0.46; 12 of 15 CIs include ~0.40; the three milk rows
-  for beta_reputation, skeptic and lever exclude it (0.46 [0.44, 0.49], 0.45 [0.42, 0.48], 0.42 [0.41, 0.44]).
-- `tran_cohen` buyers earn lower buyer surplus (226-245, CIs ending at 374 or below, vs 490-627 for
-  the others, CIs starting at 384 or above). Milk exposure is 0.27 [0.08, 0.45]: its CI is below
-  lever, beta_reputation and skeptic (0.64-0.66, lower ends 0.47-0.54) but overlaps solo_bandit
-  (0.52 [0.40, 0.65]). Its share of purchases from dishonest sellers is 0.41 [0.38, 0.44].
-- In the mix study (milk), tran_cohen surplus is 507 [436, 578] at s0, 320 [190, 450] at s75 and
-  226 [78, 374] at s100; s25 (451), s50 (435) and s75 (its upper end, 450, is just above the s0 lower
-  end, 436) overlap s0, and only s100 is clearly below it. Skeptic surplus is 541-621 at s25-s100,
-  each CI overlapping s0; skeptic milk exposure is 0.58-0.66 at every share, CIs overlapping s0.
+Buyer surplus and `source_trust_accuracy` (correlation of a lever-family buyer's final trust in a
+source with that source's truth rate), mean [95% CI]. solo_bandit's trust accuracy is omitted
+(undefined in `honest`) and tran_cohen keeps no source trust:
+
+| buyers | honest | milk | smear | liars |
+|---|---|---|---|---|
+| lever: surplus | 513 [430, 596] | 493 [385, 602] | 550 [458, 642] | 540 [443, 638] |
+| lever: trust accuracy | 0.30 [0.23, 0.37] | 0.15 [0.10, 0.20] | 0.33 [0.28, 0.39] | 0.09 [0.02, 0.15] |
+| beta_reputation: surplus | 592 [540, 644] | 597 [551, 644] | 653 [596, 711] | 645 [566, 725] |
+| beta_reputation: trust accuracy | 0.27 [0.20, 0.33] | 0.08 [0.00, 0.15] | 0.33 [0.28, 0.37] | 0.10 [0.03, 0.17] |
+| solo_bandit: surplus | 543 [430, 656] | 524 [408, 641] | 499 [368, 630] | 522 [359, 685] |
+| skeptic: surplus | 617 [536, 697] | 591 [488, 693] | 668 [558, 779] | 656 [561, 750] |
+| skeptic: trust accuracy | 0.27 [0.22, 0.32] | 0.05 [-0.03, 0.12] | 0.31 [0.26, 0.37] | 0.06 [-0.00, 0.12] |
+| tran_cohen: surplus | 258 [121, 395] | 243 [114, 373] | 250 [116, 384] | 237 [100, 373] |
+
+- **No buyer model avoids the attackers.** No share difference has its CI below 0. Four have CIs
+  above 0: lever in milk (+0.030) and liars (+0.029), beta_reputation in milk (+0.021) and solo_bandit
+  in liars (+0.026). All differences are at most 0.04 in size.
+- **After the switch, lever and beta_reputation buyers buy more from the milkers**, not less: +0.070
+  [+0.011, +0.129] and +0.042 [+0.017, +0.067] against the same sellers in `honest`. solo_bandit,
+  skeptic and tran_cohen show no detectable change. We have not checked the mechanism.
+- **No attack changes buyer surplus detectably** for any buyer model: all 15 surplus CIs include 0.
+- **Trust accuracy falls when sellers lie.** For lever, beta_reputation and skeptic buyers,
+  `source_trust_accuracy` in `milk` and `liars` (0.05-0.15) is below `honest` and `smear` (0.27-0.33),
+  and the CIs do not overlap. Under saboteurs (smear) it stays within the honest CI.
+- **tran_cohen buyers earn the least** (237-258 against 493-668 for the others). Within each mix
+  their CI lies below every other model's, except solo_bandit's in smear and liars. **Caveat:** the
+  tran_cohen arm is mostly random exploration. On the rerun `tran_cohen__honest` cell, 0.888 of its
+  purchases come from sellers not (yet) reputable. Those are uniform random affordable listings with
+  no price check (mean surplus 1.15; 0.325 negative). A buyer makes about 10.9 purchases per run.
+  A seller becomes reputable only after 3 good purchases in a row, and one bad purchase at
+  reputation 0 drops it to -0.4, a permanent ban (1.59 of 5 sellers banned per buyer at the end).
+  The rule follows Tran & Cohen and the spec. These runs show its short-horizon behavior, not a
+  tuned reputation learner.
+
+Careful-buyer share (`trust_mix`). A share of k% makes the first k% of buyer ids (b00, ...)
+careful, and the rest are default lever buyers. Ids are not randomized. `s0` is the lever row of
+`trust_models` and `s100` is the careful type's row. trust_mix has no honest mix, so its
+attacker-share differences combine buyer-type effects with responses to the attack.
+
+Mean surplus per buyer by type in the same runs, and careful minus lever paired by run:
+
+| careful | mix | share | lever buyers | careful buyers | careful - lever |
+|---|---|---|---|---|---|
+| skeptic | milk | s25 | 27 [22, 31] | 23 [17, 30] | -3.6 [-9.9, +2.7] |
+| skeptic | milk | s50 | 34 [29, 40] | 25 [22, 29] | -8.9 [-13.6, -4.2] * |
+| skeptic | milk | s75 | 39 [30, 49] | 29 [25, 33] | -10.5 [-19.0, -2.0] * |
+| skeptic | smear | s25 | 32 [26, 37] | 20 [13, 27] | -11.9 [-18.4, -5.4] * |
+| skeptic | smear | s50 | 36 [29, 43] | 24 [18, 30] | -12.0 [-19.3, -4.6] * |
+| skeptic | smear | s75 | 38 [30, 45] | 32 [27, 37] | -5.8 [-13.9, +2.4] |
+| tran_cohen | milk | s25 | 26 [22, 30] | 15 [11, 19] | -11.4 [-15.8, -7.1] * |
+| tran_cohen | milk | s50 | 27 [21, 33] | 11 [6, 17] | -15.6 [-22.3, -8.9] * |
+| tran_cohen | milk | s75 | 30 [23, 37] | 11 [7, 16] | -18.5 [-25.7, -11.3] * |
+| tran_cohen | smear | s25 | 29 [21, 37] | 15 [5, 24] | -14.3 [-24.6, -4.0] * |
+| tran_cohen | smear | s50 | 32 [24, 40] | 14 [9, 18] | -18.2 [-25.1, -11.3] * |
+| tran_cohen | smear | s75 | 31 [19, 42] | 12 [6, 18] | -18.5 [-28.5, -8.6] * |
+
+Total buyer surplus at each share minus s0 (493 in milk, 550 in smear), paired by seed:
+
+| careful | mix | s25 | s50 | s75 | s100 |
+|---|---|---|---|---|---|
+| skeptic | milk | +24 [-37, +86] | +104 [+30, +178] * | +135 [+56, +215] * | +97 [+13, +182] * |
+| skeptic | smear | +24 [-50, +98] | +48 [-43, +140] | +114 [+10, +219] * | +118 [+39, +198] * |
+| tran_cohen | milk | -23 [-113, +67] | -110 [-201, -18] * | -172 [-240, -105] * | -250 [-357, -143] * |
+| tran_cohen | smear | -44 [-118, +29] | -97 [-203, +10] | -214 [-282, -146] * | -300 [-431, -168] * |
+
+- **Skeptics earn less than the lever buyers in the same market** (CIs below 0 in 4 of 6 cells,
+  -9 to -12 per buyer). Yet more skeptics raise total buyer surplus (+97 to +135 from s50 on in milk,
+  +114 and +118 at s75 and s100 in smear). Where that gain goes is not settled, because per-type
+  means at different shares compare different buyer ids. Careful buyers are always the lowest ids,
+  so an id effect is not ruled out either.
+- **tran_cohen buyers earn 11-19 less than lever buyers in every cell** (all CIs below 0). Total
+  surplus falls as their share grows (s50 milk, and s75 and s100 in both mixes). The caveat above
+  applies.
+- **The attacker-slot share hardly moves with the careful share.** Only tran_cohen in milk at s50
+  (-0.023 [-0.041, -0.006]) and s100 (-0.038 [-0.065, -0.012]) have CIs excluding 0. In
+  `trust_models`, tran_cohen's own milk effect against honest is +0.004 [-0.002, +0.011]. So these
+  differences come from the lever buyers' milk effect (+0.030), which tran_cohen buyers lack, and
+  from tran_cohen's lower s0+s1 share even in `honest` (0.389 vs 0.401). They do not show
+  tran_cohen buyers avoiding milkers.
 
 **r4 split (2026-11-30, 200 seeds; `configs/studies/r4_split.yaml`, `results/r4_split/paired.csv`).**
 Rung r4 (seller claims, buyer lying and seller lying added together) split into one change per
@@ -299,12 +370,17 @@ python -m hmarket.analysis.table --index results/ablation/index.csv   # -> metri
   and `r4_split`. Grid conditions set per-id populations (`buyers.preset_ids`, `buyers.kind_ids`)
   and tags such as `tags.grid:share`; personas live in `configs/personas.yaml` and the
   Tran & Cohen buyer in `hmarket/agents/tran_cohen_buyer.py`.
+- **Attack effects:** `python scripts/attack_effects.py` prints the trust tables in "Where we are"
+  (attacker-slot shares against the `honest` mix, post-switch milk shares, per-type surplus), paired
+  by seed. Grid studies get no `paired.csv` (adjacent grid conditions differ in several factors).
 - **Figures:** `scripts/make_figures.sh` runs `hmarket/analysis/figures.py` on the trust summaries
   and writes PDFs to `paper/figures/`.
 - **Sweeps** for the three focus areas: `configs/sweeps/{diffusion,facetious,adversarial}.yaml`.
 - **Gzip:** sweeps and studies write `events.jsonl.gz` by default. `hmarket.run --gzip` does it
   for a single run. Loaders read either form.
 - **Output:** `summary.csv` has one row per condition with means and t-based 95% CIs.
+  `metrics.csv` also has `purchase_share_<seller_id>`, `surplus_<type>` and, per buyer type,
+  `reliance_<board|gossip|claim>_<type>`.
 
 ### Training a learned agent
 

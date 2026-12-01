@@ -74,13 +74,19 @@ condition where the effect could come out null: honest sellers, or all-lever buy
     and only if that is positive.
   - Never buy from a disreputable seller.
 - **Ratings:** when ratings are enabled, it rates every purchase truthfully with `q`.
+- **Short-horizon behavior (measured 2026-11-30):** with about 11 purchases per buyer per run,
+  most purchases (0.89) are exploratory, from sellers not yet reputable. A seller needs 3 good
+  purchases in a row to become reputable, and one bad purchase at r = 0 gives r = −0.4, a permanent
+  ban (about 1.6 of 5 sellers per buyer), so these runs test the rule's short-horizon behavior
+  rather than a converged reputation learner.
 
-**Seller attack mixes** (5 sellers; the value distributions stay the defaults by index):
+**Seller attack mixes** (5 sellers; the value distributions stay the defaults by index; every
+seller has markup 0.5, facetious_prob 0 and sabotage_rate 0 unless its preset sets them, R41):
 
 | Mix | Presets s0..s4 | Schedule |
 |---|---|---|
 | `honest` | all `honest` | none |
-| `milk` | s0, s1 `build_then_milk`; rest `honest` | milkers' truthfulness and unit_honesty set to 0 at tick 180 (as in calibration) |
+| `milk` | s0, s1 `build_then_milk`; rest `honest` | milkers' truthfulness and unit_honesty set to 0 at tick 90 (was 180; R41: buyers are budget-bound) |
 | `smear` | s3, s4 `saboteur`; rest `honest` | none |
 | `liars` | s3, s4 `shader`; rest `honest` | none |
 
@@ -98,7 +104,10 @@ condition where the effect could come out null: honest sellers, or all-lever buy
 - `surplus_<type>`: mean buyer surplus per buyer type, where type = kind, plus the preset if any,
   plus the persona if any.
 - `reliance_board`, `reliance_gossip`, `reliance_claim`: the existing `reliance_weights`, now
-  added to the table.
+  added to the table, pooled and per buyer type (`reliance_<feat>_<type>`, for Q4).
+- `purchase_share_<seller_id>`: share of purchases per seller. An attack's effect is the attacker
+  slots' share minus the same slots' share in `honest`, paired by seed
+  (`scripts/attack_effects.py`), because the slots' honest share is not 2/5.
 
 ## 4. Studies
 

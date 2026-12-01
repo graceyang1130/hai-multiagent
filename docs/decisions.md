@@ -136,7 +136,17 @@ Originally listed here as deliberately not fixed:
   This changes the log bytes of every config: runs before this date do not compare byte-for-byte
   (same config and seed are still identical after it). Lever buyers' summary carries final
   beliefs and `trust` per source with evidence; `source_trust_accuracy` reads it. *Cost if
-  wrong:* old run directories need a re-run to get trust metrics.
+  wrong:* old run directories need a re-run to get trust metrics. `run_start` now also records
+  `persona` per agent (null for most agents), and the config dump carries empty `kind_ids`,
+  `preset_ids` and `personas` maps.
+- **R41.** (2026-11-30, final-review fixes) In every trust-study seller mix (`trust_models`,
+  `trust_mix`, `llm_trust`) all sellers get fixed markup 0.5, facetious_prob 0 and sabotage_rate 0
+  (presets still override their own levers), so an attack mix differs from `honest` only in the
+  attack levers. The milk switch moves from tick 180 to 90 (the share of lever-buyer purchases
+  after the switch was 0.088 at 180, 0.431 at 90). `llm_trust` keeps tick 60, and its adversarial
+  s1 is `honest`. Attack effects are measured against the same seller slots in `honest`, not
+  against 0.40 (`scripts/attack_effects.py`). *Cost if wrong:* trust results from before this
+  rerun are not comparable.
 
 ## Parked minor issues (final review)
 - Under η > 0, a receiving buyer's trust check compares a clipped report with its own unclipped q̂.
