@@ -131,7 +131,7 @@ lit/                      reference papers
 docs/lit-notes.md         what we borrow from lit/ + related work (verified citations)
 docs/llm-setup.md         Qwen via Ollama (laptop, Oscar) / vLLM (GPU), model pinning, ping check
 docs/oscar.md             Oscar: account, ssh, setup, Slurm jobs, timing, LLM jobs, submitted runs (section 6)
-docs/decisions.md         build rulings (R1–R38) + parked issues: what was decided, cost if wrong
+docs/decisions.md         build rulings (R1–R40) + parked issues: what was decided, cost if wrong
 docs/superpowers/specs/2026-11-25-market-simulator-design.md   simulator design (approved)
 docs/superpowers/plans/2026-11-25-market-simulator.md   18-task implementation plan (done)
 docs/superpowers/specs/2026-11-27-experiment-readiness-design.md   experiment-readiness design (settled decisions, studies, training)
@@ -194,7 +194,6 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   - The fix wave changed run outputs: config hashes (now cover `configs/presets.yaml`), RL
     `obs_dim` (481 -> 609, then 618 at the 2026-11-27 defaults), LLM cache keys, and event labels/rumor ids. Old run
     directories and caches are not comparable.
-  - **Next step:** run the study sweeps (proposed timeline in `README.md` -> "Plan to Dec 11").
 - 2026-11-27: **Experiment-ready** (plan `docs/superpowers/plans/2026-11-27-experiment-readiness.md`,
   Tasks 1-11). Decisions above settled; study runner, analysis table, gzip logs, BC/PPO/evaluate
   pipeline and live LLM tests added. 352 tests pass, 2 live-LLM tests pass with
@@ -204,27 +203,20 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
 - 2026-11-27 (later): **Oscar set up on the repo side** (`docs/oscar.md`, `scripts/oscar/`): ssh
   entry `oscar` with a shared connection (one Duo per session), rsync sync, uv venv, Slurm scripts
   for studies, PPO arrays and LLM studies.
-- 2026-11-30: **Trust and reputation plan approved (done, see the last entry).** Focus: trust and reputation; the
-  takeaway comes from the runs. Design `docs/superpowers/specs/2026-11-29-trust-reputation-design.md`,
-  plan `docs/superpowers/plans/2026-11-29-trust-reputation.md` (8 tasks: per-id populations and
-  personas, Tran & Cohen buyer, trust metrics, grid studies, LLM advisor, study configs + local
-  runs, figures, docs). **Execute with superpowers:subagent-driven-development** (fresh
-  implementer + reviewer per task, final whole-branch review). Independent of Oscar: Tasks 1-7
-  run on the laptop; the 7B LLM and PPO trust runs go to Oscar afterwards.
+- 2026-11-30: **Trust and reputation plan approved** (focus: trust and reputation). Design
+  `docs/superpowers/specs/2026-11-29-trust-reputation-design.md`, plan
+  `docs/superpowers/plans/2026-11-29-trust-reputation.md`; done, see the last entry.
 - 2026-11-30: **Oscar live; all real runs submitted** (~14:00 EST, `scripts/oscar/submit_all.sh`).
   Setup and smoke passed on the cluster (350 passed; PPO 64 steps/s, so 1M steps is about 4.3 h).
   Jobs: ablation 9807317 -> BC 9807318 -> PPO buyer_1m 9807319_[0-4] (afterok chain); sweeps
   diffusion 9807320, facetious 9807321, adversarial 9807322; LLM study 9807323 (qwen2.5:7b-instruct,
   pulled to scratch). Fixes: `llm_study.sbatch` model folder, pinned module, `set -u`, 6 h,
-  `OVERWRITE`. **Next session:** check jobs and pull results (`docs/oscar.md` section 6), then
-  README numbers.
+  `OVERWRITE`.
 - 2026-11-30 (later): **Lie labels fixed (R39)**: faithful forwards had counted as lies (truthful
   r3 lie_rate 0.38, now 0). Table adds `lie_rate_<kind>` and `paired.csv`. 200-seed ablation and
   200-point sweeps ran on Oscar (~10 min each on 32 cores); findings in README "Where we are"
   (ratings fix beliefs but barely welfare; seller adaptation is the biggest welfare effect; buyer
-  lying raises buyer surplus). `adversarial_200` (job 9811819) was still running when Oscar's
-  login node failed; pull it next session. **Next:** split r4 (claims vs buyer vs seller lying),
-  test the herding hypothesis, learned seller PPO, the trust/reputation plan.
+  lying raises buyer surplus). `adversarial_200` (job 9811819) ran too (see the last entry).
 - 2026-11-30 (evening): **Trust/reputation plan done (Tasks 1-8).** Per-id populations and
   personas, Tran & Cohen buyer, `agent_final` + trust metrics (R40), grid studies, LLM advisor,
   local results and figures (`paper/figures/`), docs. **r4 split (200 seeds):** the r3 -> r4
