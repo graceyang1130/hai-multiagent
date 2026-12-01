@@ -114,3 +114,37 @@ def test_agent_final_logged_once_per_lever_buyer(plain_run):
     types = list(run.events["type"])
     assert max(i for i, t in enumerate(types) if t == "agent_final") < types.index("run_end")
     assert all("trust" in e["summary"] for e in finals)
+
+
+@pytest.fixture(scope="module")
+def mixed_run(tmp_path_factory):
+    cfg = load_config(ROOT / "configs" / "base.yaml",
+                      {"n_ticks": 120, "buyers.preset_ids": {"skeptic": ["b00", "b01", "b02",
+                                                                         "b03", "b04"]}})
+    return run_simulation(cfg, tmp_path_factory.mktemp("mixed"))
+
+
+def test_reliance_weights_buyer_filter(mixed_run):
+    from hmarket.metrics.trust import reliance_weights
+    run = load_run(mixed_run)
+    sk = {"b00", "b01", "b02", "b03", "b04"}
+    w_sk = reliance_weights(run, buyers=sk)
+    # same as a run holding only those buyers' observe events
+    keep = [o for o in run.by_type["observe"] if o["agent"] in sk]
+    only = RunData(run.events, run.config, run.agents, run.run_id,
+                   {**run.by_type, "observe": keep})
+    assert w_sk == pytest.approx(reliance_weights(only))
+    assert w_sk != pytest.approx(reliance_weights(run))
+    assert all(math.isnan(v) for v in reliance_weights(run, buyers=set()).values())
+
+
+def test_run_metrics_reliance_per_type(mixed_run):
+    from hmarket.metrics.trust import reliance_weights
+    run, m = load_run(mixed_run), run_metrics(mixed_run)
+    sk = {f"b{i:02d}" for i in range(5)}
+    w_sk = reliance_weights(run, buyers=sk)
+    w_lv = reliance_weights(run, buyers=set(run.buyers) - sk)
+    for name, key in (("board", "board_mean"), ("gossip", "gossip"), ("claim", "claim")):
+        assert m[f"reliance_{name}_lever+skeptic"] == pytest.approx(w_sk[key])
+        assert m[f"reliance_{name}_lever"] == pytest.approx(w_lv[key])
+        assert f"reliance_{name}" in m  # pooled column kept

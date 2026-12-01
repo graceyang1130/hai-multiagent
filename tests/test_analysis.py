@@ -198,3 +198,39 @@ def test_table_has_tag_columns(tmp_path):
     s = summarize(df)
     assert not [c for c in s if c.startswith("t:")] and len(s) == 4
     assert not paired(df).metric.str.startswith("t:").any()
+
+
+def test_run_metrics_purchase_share_per_seller(tmp_path):
+    from collections import Counter
+    from hmarket.metrics.load import load_run
+    cfg = _cfg()
+    cfg.n_ticks = 120
+    run_dir = run_simulation(cfg, tmp_path)
+    m, run = run_metrics(run_dir), load_run(run_dir)
+    ps = run.of("purchase")
+    counts = Counter(p["seller"] for p in ps)
+    for s in run.sellers:
+        assert m[f"purchase_share_{s}"] == pytest.approx(counts[s] / len(ps))
+    assert sum(m[f"purchase_share_{s}"] for s in run.sellers) == pytest.approx(1.0)
+
+
+def test_purchase_share_nan_without_purchases(tmp_path):
+    cfg = _cfg()
+    cfg.economy.endowment = 0.0
+    m = run_metrics(run_simulation(cfg, tmp_path))
+    assert math.isnan(m["purchase_share_s0"]) and math.isnan(m["purchase_share_s1"])
+
+
+def test_grid_study_table_skips_paired_csv(tmp_path):
+    """Adjacent grid conditions cross factor boundaries, so `paired.csv` is not written."""
+    from hmarket.sweeps.study import main as study_main
+    base = tmp_path / "base.yaml"
+    base.write_text("n_ticks: 24\nbuyers: {n: 4}\nsellers: {n: 2, presets: [null, null]}\n")
+    study = tmp_path / "study.yaml"
+    study.write_text(yaml.safe_dump({
+        "name": "g", "seeds": [0, 1],
+        "grid": {"a": {"a1": {}, "a2": {"channels.gossip_enabled": False}}}}))
+    index = study_main(["--base", str(base), "--study", str(study), "--out", str(tmp_path / "o")])
+    metrics = main(["--index", str(index)])
+    assert (metrics.parent / "summary.csv").exists()
+    assert not (metrics.parent / "paired.csv").exists()

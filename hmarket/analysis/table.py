@@ -4,7 +4,9 @@
 run: the index columns, sweep factor columns `f:<path>` when `sweep.yaml` is next to the
 index, grid-study `t:<factor>` columns, and `run_metrics`) and `summary.csv` (mean and t-based 95% CI per condition,
 or per point when there is no `condition` column). Studies also get `paired.csv`: same-seed
-differences between adjacent conditions (`paired`).
+differences between adjacent conditions (`paired`). Grid studies (any `grid:` tag) get no
+`paired.csv`: adjacent grid conditions differ in more than one factor at factor boundaries, so
+those differences mean nothing; pair the cells you need explicitly (e.g. scripts/attack_effects.py).
 """
 from __future__ import annotations
 
@@ -95,13 +97,33 @@ def _rumor_mean(run: RunData, col: str) -> float:
     return float(diffusion.rumor_stats(run)[col].mean())  # NaN (no warning) when empty
 
 
+RELIANCE = (("board", "board_mean"), ("gossip", "gossip"), ("claim", "claim"))
+
+
 def _reliance(run: RunData) -> dict[str, float]:
-    try:
-        w = trust.reliance_weights(run)
-    except Exception:
-        w = {}
-    return {f"reliance_{name}": _safe(lambda k=key: w[k])
-            for name, key in (("board", "board_mean"), ("gossip", "gossip"), ("claim", "claim"))}
+    """Pooled `reliance_<feat>` over all buyers, plus `reliance_<feat>_<type>` per buyer type
+    (the `surplus_<type>` labels), each from `trust.reliance_weights`; NaN where undefined."""
+    groups: dict[str, set[str]] = {}
+    for b in run.buyers:
+        groups.setdefault(trust.buyer_type(run.agents[b]), set()).add(b)
+    out = {}
+    for suffix, buyers in [("", None), *((f"_{t}", ids) for t, ids in sorted(groups.items()))]:
+        try:
+            w = trust.reliance_weights(run, buyers)
+        except Exception:
+            w = {}
+        out.update({f"reliance_{name}{suffix}": _safe(lambda k=key: w[k])
+                    for name, key in RELIANCE})
+    return out
+
+
+def _purchase_shares(run: RunData) -> dict[str, float]:
+    """`purchase_share_<seller_id>`: share of purchases from each seller (NaN without purchases)."""
+    ps = run.of("purchase")
+    counts = dict.fromkeys(run.sellers, 0)
+    for p in ps:
+        counts[p["seller"]] = counts.get(p["seller"], 0) + 1
+    return {f"purchase_share_{s}": c / len(ps) if ps else math.nan for s, c in counts.items()}
 
 
 def _surplus_by_type(run: RunData) -> dict[str, float]:
@@ -133,6 +155,7 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
         "price_value_corr": _safe(market.price_value_corr, run),
         "sell_through": _safe(_sell_through, run),
         **_demand(run),
+        **_purchase_shares(run),
         "lie_rate": _safe(_lie_rate, run),
         **_lie_rates_by_kind(run),
         "fabrication_rate": _safe(deception.fabrication_rate, run),
@@ -251,7 +274,8 @@ def main(argv: list[str] | None = None) -> Path:
     df = build_table(args.index)
     df.to_csv(out / "metrics.csv", index=False)
     summarize(df).to_csv(out / "summary.csv", index=False)
-    if "condition" in df.columns and "seed" in df.columns:
+    grid = any(c.startswith(TAG_PREFIX) for c in df.columns)
+    if "condition" in df.columns and "seed" in df.columns and not grid:
         paired(df).to_csv(out / "paired.csv", index=False)
     return out / "metrics.csv"
 

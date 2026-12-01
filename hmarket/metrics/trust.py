@@ -41,12 +41,13 @@ def belief_calibration(run: RunData) -> float:
     return mean(errs)
 
 
-def reliance_weights(run: RunData) -> dict[str, float]:
+def reliance_weights(run: RunData, buyers: set[str] | None = None) -> dict[str, float]:
     """OLS linear probability model; rows are buyer wakes x listed sellers.
 
     y = 1 if the buyer bought from that seller at that wake. Regressors: intercept, board mean,
     mean gossip value received about the seller in the previous minute, and the seller's claim
-    (cheapest listing). Missing regressors are filled with the value range midpoint.
+    (cheapest listing). Missing regressors are filled with the value range midpoint. `buyers`
+    keeps only those buyers' wakes (default: all buyers). NaN for every weight with no rows.
     """
     lo, hi = run.config.get("economy", {}).get("value_range", [0.0, 20.0])
     mid = (lo + hi) / 2
@@ -62,7 +63,7 @@ def reliance_weights(run: RunData) -> dict[str, float]:
     X, y = [], []
     for o in run.of("observe"):
         obs, t, b = o["obs"], o["tick"], o["agent"]
-        if obs["role"] != "buyer":
+        if obs["role"] != "buyer" or (buyers is not None and b not in buyers):
             continue
         cheapest: dict[str, dict] = {}
         for lst in obs["listings"]:
@@ -129,8 +130,9 @@ def milk_exposure(run: RunData) -> float:
 def source_trust_accuracy(run: RunData) -> float:
     """Pearson correlation of final trust (from `agent_final`) and source truth rate (1 - mean
     is_lie over the source's labelled messages), pooled over (buyer, source) pairs where the
-    source sent that buyer at least one labelled message. NaN with fewer than 2 pairs or no
-    variance."""
+    source sent that buyer at least one labelled message. Pairs come from `message_send` (the
+    addressed recipient, delivered or not), not `message_deliver`; a broadcast (recipient "*")
+    never forms a pair. NaN with fewer than 2 pairs or no variance."""
     lies: dict[str, list[float]] = defaultdict(list)
     heard: dict[str, set[str]] = defaultdict(set)  # buyer -> sources that sent it a labelled msg
     for m in run.of("message_send"):
@@ -150,7 +152,8 @@ def source_trust_accuracy(run: RunData) -> float:
     return float(np.corrcoef(xs, ys)[0, 1])
 
 
-def _buyer_type(spec: dict) -> str:
+def buyer_type(spec: dict) -> str:
+    """Buyer type label: kind, then +preset, then +persona when set (e.g. `lever+skeptic`)."""
     t = spec["kind"]
     if spec.get("preset"):
         t += f"+{spec['preset']}"
@@ -167,5 +170,5 @@ def surplus_by_type(run: RunData) -> dict[str, float]:
         surplus[p["buyer"]] += run.theta(p["buyer"]) * p["value"] - p["price"]
     groups: dict[str, list[float]] = defaultdict(list)
     for b, v in surplus.items():
-        groups[_buyer_type(run.agents[b])].append(v)
+        groups[buyer_type(run.agents[b])].append(v)
     return {t: mean(v) for t, v in sorted(groups.items())}
