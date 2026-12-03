@@ -15,6 +15,7 @@ results/**
 !results/**/train.json
 !results/**/llm_usage.json
 !results/calibration/summary.json
+!results/liar_payoff/buyers.csv
 .llm_cache/
 .venv/
 __pycache__/

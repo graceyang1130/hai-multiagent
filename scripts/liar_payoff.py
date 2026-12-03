@@ -1,10 +1,13 @@
 """Within-market payoff of lying: each buyer's own surplus vs its own truthfulness, run fixed effects,
-cluster-robust 95% half-widths. Usage: python scripts/liar_payoff.py results/liar_payoff"""
-import csv, sys, numpy as np, pandas as pd
+cluster-robust 95% half-widths. Usage: python scripts/liar_payoff.py results/liar_payoff
+Reads the event logs and writes the per-buyer table to <base>/buyers.csv (tracked in git); without the
+logs (a fresh clone) it reads buyers.csv instead."""
+import csv, glob, sys, numpy as np, pandas as pd
 from hmarket.metrics.load import load_run
 base = sys.argv[1]
+have_logs = bool(glob.glob(f"{base}/*/events.jsonl*"))
 rows = []
-for r in csv.DictReader(open(f"{base}/index.csv")):
+for r in (csv.DictReader(open(f"{base}/index.csv")) if have_logs else []):
     run = load_run(f"{base}/{r['run_dir']}")
     surplus = {b: 0.0 for b in run.buyers}; npur = {b: 0 for b in run.buyers}
     for p in run.of("purchase"):
@@ -21,7 +24,8 @@ for r in csv.DictReader(open(f"{base}/index.csv")):
                          truth=lv["truthfulness"], theta=run.theta(b), activity=lv["activity"],
                          sent_lie=sent[b][0] / sent[b][1] if sent[b][1] else np.nan,
                          recv_lie=recv[b][0] / recv[b][1] if recv[b][1] else np.nan))
-df = pd.DataFrame(rows)
+df = pd.DataFrame(rows) if have_logs else pd.read_csv(f"{base}/buyers.csv")
+if have_logs: df.to_csv(f"{base}/buyers.csv", index=False)
 def fe_ols(g, y, xs):
     g = g.dropna(subset=[y] + xs).copy()
     for c in [y] + xs: g[c] = g[c] - g.groupby("run")[c].transform("mean")   # run fixed effects
