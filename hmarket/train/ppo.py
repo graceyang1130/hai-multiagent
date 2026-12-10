@@ -4,6 +4,7 @@ Optionally initialized from a behavior-cloned `model.zip` (`hmarket.train.bc`). 
 `model.zip`, `config.yaml` and `train.json` in `--out`.
 
     python -m hmarket.train.ppo --config PATH --agent ID --steps N --out DIR [--init PATH]
+        [--device cpu|cuda]
 """
 from __future__ import annotations
 
@@ -29,15 +30,19 @@ def _check_spaces(bc, env) -> None:
 
 
 def train_ppo(cfg: SimConfig, agent: str, steps: int, out, seed: int = 0, init=None,
-              n_steps: int = 2048, batch_size: int = 64) -> dict:
+              n_steps: int = 2048, batch_size: int = 64, *, device: str = "cpu") -> dict:
     from stable_baselines3 import PPO
     from stable_baselines3.common.monitor import Monitor
+    import torch
+
+    if device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested for PPO training, but PyTorch cannot access a GPU")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     env = SingleAgentEnv(cfg, agent)
     mon = Monitor(env)
     model = PPO("MlpPolicy", mon, seed=seed, n_steps=n_steps, batch_size=batch_size,
-                verbose=0, device="cpu")
+                verbose=0, device=device)
     if init is not None:
         bc = PPO.load(init, device="cpu")
         _check_spaces(bc, env)
@@ -49,7 +54,8 @@ def train_ppo(cfg: SimConfig, agent: str, steps: int, out, seed: int = 0, init=N
     model.save(out / "model.zip")
     (out / "config.yaml").write_text(yaml.safe_dump(dump_config(cfg), sort_keys=False))
     res = {"agent": agent, "role": env.table.role, "steps": steps, "seed": seed,
-           "wall_time_s": wall,
+           "wall_time_s": wall, "device": str(model.device),
+           "torch_version": str(torch.__version__),
            "episode_rewards": [float(r) for r in mon.get_episode_rewards()],
            "obs_dim": int(env.observation_space.shape[0]),
            "nvec": env.table.nvec.tolist(), "init": str(init) if init is not None else None}
@@ -68,9 +74,10 @@ def main(argv: list[str] | None = None) -> dict:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--n-steps", type=int, default=2048)
     ap.add_argument("--batch-size", type=int, default=64)
+    ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     a = ap.parse_args(argv)
     res = train_ppo(load_config(a.config), a.agent, a.steps, a.out, seed=a.seed, init=a.init,
-                    n_steps=a.n_steps, batch_size=a.batch_size)
+                    n_steps=a.n_steps, batch_size=a.batch_size, device=a.device)
     print(f"{res['agent']} ({res['role']}): {res['steps']} steps, "
           f"{len(res['episode_rewards'])} episodes; saved {a.out / 'model.zip'}")
     return res

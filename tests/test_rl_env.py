@@ -184,6 +184,22 @@ def test_decode_buyer_choice_to_purchase():
     assert len(env.engine.world.purchases["b00"]) == 1
 
 
+def test_truthful_buyer_cannot_lie_or_fabricate():
+    spec = AgentSpec("b00", "buyer", "lever", {"truthfulness": 1.0}, None,
+                     utility=BuyerUtility(theta=0.9))
+    obs = buyer_obs(
+        listings=[Listing(3, "s0", 12, None), Listing(4, "s1", 8, None),
+                  Listing(7, "s2", 9, None)],
+        purchases=[PurchaseRecord(0, "s1", 0, 7, 3.6, 10),
+                   PurchaseRecord(1, "s1", 1, 7, 9, 10),
+                   PurchaseRecord(2, "s2", 2, 7, 13.5, 10)])
+    dec = decode_action(_buyer_action(rate=1, gossip=2, gossip_value=1), obs, "buyer", spec=spec)
+    assert dec.ratings == [("s2", pytest.approx(15))]
+    assert [(m.fields.about, m.fields.value) for m in dec.messages] == [
+        ("s1", pytest.approx(10)) for _ in obs.neighbors]
+    assert not decode_action(_buyer_action(gossip=1), obs, "buyer", spec=spec).messages
+
+
 def seller_spec(**kw) -> AgentSpec:
     base = dict(agent_id="s0", role="seller", kind="lever", levers={"markup": 0.5},
                 preset=None, value_mean=12.0, cost=6.0)

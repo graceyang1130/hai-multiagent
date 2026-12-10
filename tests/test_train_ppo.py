@@ -11,7 +11,7 @@ from hmarket.train.ppo import train_ppo  # noqa: E402
 from _helpers import make_runs  # noqa: E402
 
 KEYS = {"agent", "role", "steps", "seed", "wall_time_s", "episode_rewards", "obs_dim", "nvec",
-        "init"}
+        "init", "device", "torch_version"}
 KW = dict(n_steps=32, batch_size=16)
 
 
@@ -33,7 +33,17 @@ def test_ppo_trains_and_saves(tmp_path):
     assert set(res) == KEYS
     assert set(json.loads((tmp_path / "train.json").read_text())) == KEYS
     assert res["role"] == "buyer" and res["init"] is None
+    assert res["device"] == "cpu"
     assert (tmp_path / "model.zip").exists() and (tmp_path / "config.yaml").exists()
+
+
+def test_ppo_does_not_fall_back_when_cuda_requested(tmp_path, monkeypatch):
+    from torch import cuda
+
+    monkeypatch.setattr(cuda, "is_available", lambda: False)
+    with pytest.raises(RuntimeError, match="CUDA requested"):
+        train_ppo(cfg(), "b00", 64, tmp_path, device="cuda", **KW)
+    assert not (tmp_path / "model.zip").exists()
 
 
 def test_ppo_init_from_bc(bc_models, tmp_path):

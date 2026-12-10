@@ -157,6 +157,8 @@ hmarket/                  the simulator package
                           figures.py (trust figures -> paper/figures/)
   train/                  bc.py (behavior cloning), ppo.py (one learned agent), evaluate.py
                           (paired lever-vs-learned, eval.csv + eval_summary.json)
+                          ablation.py (PPO buyer vs lever buyer in each of the six ablation rungs)
+                          ippo.py (all buyers learn locally; optional live TensorBoard logging)
 configs/base.yaml         default config (mirrors SimConfig(); calibrated defaults)
 configs/presets.yaml      seller/buyer presets (honest, build_then_milk, saboteur, ...)
 configs/personas.yaml     LLM agent personas (system-prompt text, advisor flag)
@@ -171,9 +173,12 @@ results/                  tracked: per study index/metrics/summary/paired.csv, e
 scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/train/llm_study .sbatch,
                           submit_all.sh (all real runs with dependencies), submit_trust.sh
                           (llm_trust + learned-buyer evals in default/honest/milk/smear markets)
+                          ppo_ablation.sbatch (six rungs × five PPO seeds, CPU or CUDA)
+                          ippo_ablation.sbatch (baseline, ratings, and truthful gossip with IPPO)
 scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
                           rebuilds the figures; scripts/attack_effects.py prints the README trust tables;
                           scripts/liar_payoff.py: within-market payoff of lying
+notebooks/ippo_results.ipynb   IPPO pilot plots: gossip, surplus, ratings, training, and purchase timing
 paper/figures/            PDF figures for the paper (trust_models_*, trust_mix_*)
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
@@ -254,3 +259,15 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   twice a minute, forwarding unseen messages, unlisted unit ids). Their per-unit choices are fine.
   No persona or the advisor changes how attacks land (5 seeds, wide CIs). Results are now tracked in
   git (study-level files only; `.gitignore`). **Next:** paper draft (due Dec 11).
+- 2026-12-07: Added PPO buyer arms for all six ablation conditions: a separate `b00` trains
+  from scratch in each rung, with matched rule-based evaluations on seeds 200–219. The original
+  ablation remains all rule-based. Launch and output paths are in README → Training a learned agent.
+- 2026-12-07: PPO can target Oscar GPUs using the CUDA 12.6 PyTorch build documented in README.
+  The CPU environment is unchanged, and paired evaluation uses CPU on either platform.
+- 2026-12-07: Added shared-policy IPPO for all buyers in baseline, ratings, and truthful gossip.
+  Sellers stay rule-based; IPPO is paired against the all-rule-based market on seeds 200–219.
+  Oscar pilot (400,000 decisions per buyer): baseline `10247734` (CPU); ratings seed 0
+  `10247735_0` and truthful gossip seed 0 `10247736_0` (GPU). Seeds 1–4 moved to CPU arrays
+  `10250473` (ratings) and `10250474` (truthful gossip), with the same PyTorch build and budget.
+- 2026-12-07: Future IPPO runs can log buyer reward and PPO diagnostics live via `--tensorboard`.
+- 2026-12-08: IPPO pilot plots and their analysis are in `notebooks/ippo_results.ipynb`.

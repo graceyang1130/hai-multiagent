@@ -1,4 +1,4 @@
-"""Paired evaluation: a trained policy replaces one lever agent, seed by seed.
+"""Paired evaluation: a trained policy replaces one or more lever agents, seed by seed.
 
     python -m hmarket.train.evaluate --model PATH --agent ID --config PATH --seeds SPEC
         --out DIR [--deterministic] [--set k=v ...]
@@ -36,11 +36,12 @@ def _minutes(run_dir: Path) -> float:
     return run.n_ticks / run.ticks_per_minute
 
 
-def _row_side(run_dir: Path, agent: str) -> dict:
-    reward = float(json.loads((run_dir / "summary.json").read_text())["totals"][agent])
+def _row_side(run_dir: Path, agents: tuple[str, ...], metrics: tuple[str, ...]) -> dict:
+    totals = json.loads((run_dir / "summary.json").read_text())["totals"]
+    reward = sum(float(totals[agent]) for agent in agents)
     m = run_metrics(run_dir)
     return {"n_ticks": int(m["n_ticks"]), "reward": reward,
-            "reward_per_min": reward / _minutes(run_dir), **{k: m[k] for k in METRICS}}
+            "reward_per_min": reward / _minutes(run_dir), **{k: m[k] for k in metrics}}
 
 
 def bootstrap_ci(x, n_boot: int = 2000) -> list[float]:
@@ -50,29 +51,35 @@ def bootstrap_ci(x, n_boot: int = 2000) -> list[float]:
     return [float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))]
 
 
-def evaluate(model_path, agent: str, cfg: SimConfig, seeds, out, compress: bool = True,
+def evaluate(model_path, agent: str | tuple[str, ...], cfg: SimConfig, seeds, out,
+             compress: bool = True,
              deterministic: bool = False) -> pd.DataFrame:
     out = Path(out)
     model = load_policy(model_path)
     seeds = [int(s) for s in seeds]
     record = {"path": str(model_path),
               "sha256": hashlib.sha256(Path(model_path).read_bytes()).hexdigest()}
-    policy_json = {"model": record["path"], "sha256": record["sha256"], "agent": agent,
+    agents = (agent,) if isinstance(agent, str) else agent
+    slots = {"agent": agent} if isinstance(agent, str) else {"agents": list(agents)}
+    metrics = METRICS if isinstance(agent, str) else (
+        *METRICS, "n_purchases", "mean_price_paid", "seller_profit_mean")
+    policy_json = {"model": record["path"], "sha256": record["sha256"], **slots,
                    "deterministic": deterministic}
     rows = []
     for seed in seeds:
         c = dataclasses.replace(cfg, seed=int(seed))
         lever = run_simulation(c, out / "lever", compress=compress)
-        pol = run_simulation(
-            c, out / "policy", compress=compress,
-            agent_overrides={agent: lambda spec, rng: PolicyAgent(
-                spec, rng, model, c, deterministic=deterministic)})
+        def factory(spec, rng):
+            return PolicyAgent(spec, rng, model, c, deterministic=deterministic)
+
+        pol = run_simulation(c, out / "policy", compress=compress,
+                             agent_overrides=dict.fromkeys(agents, factory))
         (pol / "policy.json").write_text(json.dumps(policy_json, indent=2) + "\n")
-        a, b = _row_side(lever, agent), _row_side(pol, agent)
+        a, b = _row_side(lever, agents, metrics), _row_side(pol, agents, metrics)
         if a["n_ticks"] != b["n_ticks"]:
             raise ValueError(f"seed {seed}: run lengths differ ({a['n_ticks']} vs {b['n_ticks']})")
         row = {"seed": int(seed), "n_ticks": a["n_ticks"]}
-        for k in ("reward", "reward_per_min", *METRICS):
+        for k in ("reward", "reward_per_min", *metrics):
             row[f"{k}_lever"], row[f"{k}_policy"] = a[k], b[k]
         row["reward_diff"] = b["reward"] - a["reward"]
         rows.append(row)
@@ -80,7 +87,7 @@ def evaluate(model_path, agent: str, cfg: SimConfig, seeds, out, compress: bool 
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "eval.csv", index=False)
     summary = {"n": len(df), "mean_diff": float(df["reward_diff"].mean()),
-               "ci95": bootstrap_ci(df["reward_diff"]), "model": record, "agent": agent,
+               "ci95": bootstrap_ci(df["reward_diff"]), "model": record, **slots,
                "seeds": seeds, "deterministic": deterministic,
                "config_hash": config_hash(cfg)}
     (out / "eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n")

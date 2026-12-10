@@ -494,6 +494,87 @@ python -m hmarket.train.evaluate --model results/train/ppo/model.zip --agent b00
   almost always waits and so earns nothing; use it only to inspect the greedy policy.
 - `configs/train/*.yaml` draw the run length per seed (`n_ticks_range`).
 
+#### PPO versions of the six ablation conditions
+
+Each of the six [`ablation_200` conditions](configs/studies/ablation_200.yaml) trains `b00`
+from scratch with five PPO seeds. The other 19 buyers and five sellers stay rule-based.
+Each policy is compared with a rule-based `b00` in the same 360-tick condition on evaluation
+seeds 200–219. In ratings and truthful gossip, PPO chooses whether to report, but the value
+comes from its own purchases. The PPO buyer buys, rates, and gossips; complaints and forwarding
+in enabled conditions are available to rule-based peers, not PPO.
+
+```bash
+mkdir -p results/slurm
+sbatch scripts/oscar/ppo_ablation.sbatch
+```
+
+Run locally with `python -m hmarket.train.ablation --tasks 0..29`. Each task writes
+`results/train/ablation_ppo/<condition>/seed<N>/` with the checkpoint and condition config
+under `ppo/` and paired results under `eval/`. For a treatment comparison, average the five
+policy runs within each evaluation seed before comparing conditions; the five runs share the
+same rule-based baseline for that seed.
+
+Oscar's GPU nodes use a CUDA 12 driver. Install the CUDA 12.6 PyTorch build in a separate
+environment; the default PyPI Torch 2.15 wheel uses CUDA 13.2 and cannot initialize on these
+nodes. To use GPUs instead of CPU for tasks 24 and 29, omit them from the CPU submission:
+
+```bash
+gpu_env="$HOME/scratch/hmarket-ppo-cuda"
+uv venv --python .venv/bin/python "$gpu_env"
+UV_CACHE_DIR="$HOME/scratch/.uv-cache-ppo-cuda" uv pip install --python "$gpu_env/bin/python" \
+    --index https://download.pytorch.org/whl/cu126 -e . \
+    'torch==2.14.1+cu126' 'stable-baselines3==2.9.2'
+sbatch --partition=gpu --gres=gpu:1 --array=24,29 \
+    --export=ALL,PPO_PYTHON="$gpu_env/bin/python" \
+    scripts/oscar/ppo_ablation.sbatch --device cuda
+```
+
+Training records the device and PyTorch version in `train.json`; paired evaluation still uses CPU.
+
+#### IPPO across the first three ablation conditions
+
+In baseline, ratings, and truthful gossip, one shared policy controls all 20 buyers. The
+actor and critic each get only the acting buyer's observation, and each buyer's own purchase
+rewards determine its updates. Sellers stay rule-based. IPPO can rate and send truthful
+direct gossip where enabled; the learned policy does not complain or forward messages.
+
+```bash
+mkdir -p results/slurm
+export PPO_PYTHON="$gpu_env/bin/python"
+sbatch --array=0-4%1 scripts/oscar/ippo_ablation.sbatch r1_no_comm --decisions-per-buyer 400000
+for condition in r2_ratings r3_gossip; do
+    sbatch --partition=gpu --gres=gpu:1 --array=0-4%1 \
+        scripts/oscar/ippo_ablation.sbatch "$condition" --device cuda --decisions-per-buyer 400000
+done
+```
+
+IPPO counts `--decisions-per-buyer` as an average across the 20 buyers, with training ending
+at a complete market episode. One million per buyer matches the earlier PPO run's experience
+budget; it is not a convergence criterion. The three-condition pilot uses 400,000 per buyer
+on every arm. Training and paired evaluation on seeds 200–219 write to
+`results/train/ablation_ippo/<condition>/seed<N>/`.
+The Slurm time limit is 18 hours per seed. CUDA jobs run simulation and action sampling on CPU
+and policy updates on GPU. The launch above uses the same PyTorch build for all three
+conditions, though the baseline and messaging conditions still differ in optimizer device.
+
+[`notebooks/ippo_results.ipynb`](notebooks/ippo_results.ipynb) visualizes the pilot's gossip
+timing, paired surplus effects, rating coverage, training reward, and purchases by minute.
+Install `.[notebook]` and open it with JupyterLab. Re-executing needs the IPPO evaluation logs
+and training summaries.
+
+To monitor future IPPO runs, install the `tensorboard` extra in the training environment and
+add `--tensorboard` to the `hmarket.train.ippo` or `ippo_ablation.sbatch` arguments:
+
+```bash
+uv pip install --python "${PPO_PYTHON:-.venv/bin/python}" -e '.[tensorboard]'
+"${PPO_PYTHON:-.venv/bin/python}" -m tensorboard.main --logdir results/train/ablation_ippo
+```
+
+Open `http://localhost:6006` (forward the port over SSH if TensorBoard runs on Oscar).
+Each seed writes events under `ippo/tensorboard/`. Charts show mean buyer reward per market,
+PPO losses, entropy, approximate KL, and throughput against total buyer decisions. The reward
+curve comes from training markets, not the held-out evaluation.
+
 ### LLM agents
 
 - **Setup:** see [`docs/llm-setup.md`](docs/llm-setup.md) (Ollama on a laptop and on Oscar,

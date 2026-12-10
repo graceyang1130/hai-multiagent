@@ -192,6 +192,9 @@ def decode_action(action: dict, obs: Observation, role: str, max_listings: int =
     messages on disabled channels, and sabotage aimed at oneself. Sellers need `spec` (their own
     AgentSpec) for prices; `cfg` (default: SimConfig defaults) gives the value range, the stock
     and the channels.
+
+    A buyer with truthfulness fixed at 1 can choose whether to report, but reports only
+    observed purchase quality. It cannot gossip about a seller it has not bought from.
     """
     eco = cfg.economy if cfg is not None else EconomyConfig()
     ch = cfg.channels if cfg is not None else ChannelConfig()
@@ -204,14 +207,26 @@ def decode_action(action: dict, obs: Observation, role: str, max_listings: int =
             lst = listings[k - 1]
             if not obs.bought_this_minute and obs.cash >= lst.price:
                 dec.purchase = lst.unit_id
+        truthful = spec is not None and spec.levers.get("truthfulness") == 1.0
         rate = _num(action["rate"])
         if rate is not None and rate >= 0 and ch.ratings_enabled and obs.purchases:
-            dec.ratings.append((obs.purchases[-1].seller_id, min(rate, hi)))
-        g, value = _index(action["gossip"]), _num(action["gossip_value"])
-        if 0 < g <= len(listings) and value is not None and ch.gossip_enabled:
-            about, value = listings[g - 1].seller_id, min(max(value, lo), hi)
-            dec.messages = [OutMessage(nb, MsgKind.gossip, MsgFields(about, value))
-                            for nb in obs.neighbors]
+            latest = obs.purchases[-1]
+            value = max(lo, latest.utility / spec.utility.theta) if truthful else rate
+            dec.ratings.append((latest.seller_id, min(value, hi)))
+        if ch.gossip_enabled:
+            g, value = _index(action["gossip"]), _num(action["gossip_value"])
+            if 0 < g <= len(listings) and value is not None:
+                about = listings[g - 1].seller_id
+                if truthful:
+                    for record in reversed(obs.purchases):
+                        if record.seller_id == about:
+                            value = record.utility / spec.utility.theta
+                            break
+                    else:
+                        return dec
+                value = min(max(value, lo), hi)
+                dec.messages = [OutMessage(nb, MsgKind.gossip, MsgFields(about, value))
+                                for nb in obs.neighbors]
         return dec
 
     if role != "seller":

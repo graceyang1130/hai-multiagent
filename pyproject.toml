@@ -13,6 +13,8 @@ dependencies = ["numpy", "scipy", "networkx", "pyyaml", "pandas", "pyarrow", "op
 dev = ["pytest"]
 analysis = ["matplotlib"]
 train = ["torch==2.15.0", "stable-baselines3==2.9.2"]
+tensorboard = ["tensorboard>=2.20,<3"]
+notebook = ["ipykernel", "jupyterlab", "matplotlib", "nbconvert", "seaborn"]
 
 [tool.setuptools.packages.find]
 include = ["hmarket*"]
