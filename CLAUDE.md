@@ -123,6 +123,7 @@ Any session should be able to pick up where the last one stopped, using only the
 ```
 CLAUDE.md                 this file: purpose, status, conventions
 README.md                 overview: status, how a run works, navigation, usage, direction, plan to Dec 11
+CHANGES.md                experiment designs, evaluation comparisons, and result locations
 pyproject.toml            package `hmarket` (pip install -e '.[dev]')
 .gitignore                ignores .llm_cache/, .venv/ and results/ except study-level tables,
                           eval summaries and train.json (run dirs, event logs, model.zip stay local)
@@ -293,10 +294,11 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   The original Ollama smoke `10385175` failed before evaluation; dependent pilot `10385176` was cancelled.
 - 2026-12-10: Shopping LLM pilot now uses Qwen 3.6 35B-A3B FP8 via vLLM on one Oscar L40S.
   Oscar cache repair `10386476` completed. GPU smoke `10386493` finished the paired ratings
-  market with 87 valid model decisions and no invalid responses; four-condition pilot `10386494` started.
+  market with 87 valid model decisions and no invalid responses; pilot `10386494` completed all 20 pairs.
 - 2026-12-10: Added matched cross-play for joint IPPO. It switches one role at a time back
   to rules without retraining; all four market compositions are compared on the same seeds.
   Oscar arrays `10412407`–`10412412` cover six conditions, five training seeds each, and 20
   held-out markets per seed. Outputs: `results/train/ablation_ippo_cross_play/`.
   All 30 tasks completed. Switching only buyers back to rules recovered 57% of lost trades;
   switching only sellers recovered 6%. See the study's `summary.csv` for per-condition results.
+- See `CHANGES.md` for the shopping-list, joint IPPO, cross-play, and focal Qwen experiment overview.
