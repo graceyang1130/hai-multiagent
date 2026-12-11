@@ -3,6 +3,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+from threading import Barrier
 
 import numpy as np
 import pytest
@@ -22,9 +23,15 @@ from hmarket.shopping.study import _evaluate
 CONFIG = Path(__file__).resolve().parents[1] / "configs/experiments/shopping_lists.yaml"
 
 
-def test_pilot_replays_saved_policy_and_replaces_only_focal_buyer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("study_task", [None, 19], ids=["pilot", "full-study-shard"])
+def test_pilot_replays_saved_policy_and_replaces_only_focal_buyer(tmp_path, monkeypatch, study_task):
     seed = 200
-    cfg = replace(load_config(CONFIG, "no_reports"), cycles=1, shopping_turns=1, report_turns=1)
+    training_seed = 0 if study_task is None else 4
+    condition = "no_reports" if study_task is None else "deceptive_gossip"
+    cfg = replace(load_config(CONFIG, condition), cycles=1, shopping_turns=1, report_turns=1, gossip_delay=1)
+    seeds = [seed] if study_task is None else [seed, seed + 1]
+    workers = len(seeds)
+    overlap = Barrier(workers, timeout=5)
     market = ShoppingMarket(cfg)
     market.reset(seed)
     # Pick a pair needed by the focal buyer and at least one peer. Stock cannot bind.
@@ -43,16 +50,17 @@ def test_pilot_replays_saved_policy_and_replaces_only_focal_buyer(tmp_path, monk
             policy.action_net.bias[offset] = 1000
     policy.set_training_mode(False)
     checkpoint_root = tmp_path / "checkpoints"
-    checkpoint = checkpoint_root / "no_reports" / "seed0"
+    checkpoint = checkpoint_root / condition / f"seed{training_seed}"
     checkpoint.mkdir(parents=True)
     policy.save(checkpoint / "model.zip")
     (checkpoint / "config.yaml").write_text(yaml.safe_dump(dump_config(cfg)))
     (checkpoint / "train.json").write_text(json.dumps(dict(algorithm="ippo", condition=cfg.condition,
-                                                         seed=0, n_buyers=cfg.n_buyers)))
-    _evaluate(cfg, checkpoint, [seed], policy, 0)
+                                                         seed=training_seed, n_buyers=cfg.n_buyers)))
+    _evaluate(cfg, checkpoint, seeds, policy, training_seed)
     fake = FakeLLMClient([json.dumps(dict(buy=None, rating=None, gossip=None, gossip_quality=None))])
 
     def chat(client, messages, json_mode=False):
+        overlap.wait()
         response = fake.chat(messages, json_mode)
         client.usage.record(response.prompt_tokens, response.completion_tokens, False)
         return response
@@ -63,18 +71,27 @@ def test_pilot_replays_saved_policy_and_replaces_only_focal_buyer(tmp_path, monk
     monkeypatch.setenv("HMARKET_VLLM_VERSION", version)
     pilot_config = tmp_path / "pilot.yaml"
     pilot_config.write_text(yaml.safe_dump(dict(checkpoint_root=str(checkpoint_root), training_seed=0,
-                                                focal_buyer=0, eval_seeds=str(seed), llm={},
+                                                focal_buyer=0, eval_seeds="200" if study_task is None else "201", llm={},
+                                                full_study=dict(training_seeds="0..4", eval_seeds="200..201"),
                                                 model_revision=revision, vllm_version=version)))
     out = tmp_path / "pilot"
-    main(["--config", str(pilot_config), "--condition", "no_reports", "--out", str(out)])
-    run = out / "no_reports"
+    selection = ["--condition", condition] if study_task is None else ["--study-task", str(study_task)]
+    selection += ["--workers", str(workers)]
+    main(["--config", str(pilot_config), *selection, "--out", str(out)])
+    run = out / condition
+    if study_task is not None:
+        run = run / f"seed{training_seed}"
     with (checkpoint / "eval.csv").open() as f:
-        trainer = next(csv.DictReader(f))
+        trainer_rows = list(csv.DictReader(f))
     with (run / "eval.csv").open() as f:
-        pilot = next(csv.DictReader(f))
+        pilot_rows = list(csv.DictReader(f))
     market.reset(seed)
-    for key in market.summary():
-        assert pilot[f"ippo_{key}"] == trainer[key]
+    assert [int(row["seed"]) for row in pilot_rows] == seeds
+    for trainer, pilot in zip(trainer_rows, pilot_rows, strict=True):
+        assert pilot["training_seed"] == str(training_seed)
+        for key in market.summary():
+            assert pilot[f"ippo_{key}"] == trainer[key]
+    pilot = pilot_rows[0]
     assert pilot["ippo_focal_purchases"] == "1"
     assert pilot["llm_focal_purchases"] == "0"
     assert pilot["delta_purchases"] == "-1"
@@ -93,11 +110,13 @@ def test_pilot_replays_saved_policy_and_replaces_only_focal_buyer(tmp_path, monk
     assert metadata["model_revision"] == revision
     assert metadata["vllm_version"] == version
     assert metadata["policy_sha256"] == hashlib.sha256((checkpoint / "model.zip").read_bytes()).hexdigest()
-    assert json.loads((run / "usage.json").read_text())["total"]["calls"] == 1
+    usage = json.loads((run / "usage.json").read_text())
+    assert usage["total"]["calls"] == len(seeds)
+    assert {int(k): entry["calls"] for k, entry in usage["by_seed"].items()} == dict.fromkeys(seeds, 1)
     with pytest.raises(SystemExit, match="2"):
-        main(["--config", str(pilot_config), "--condition", "no_reports", "--out", str(out)])
+        main(["--config", str(pilot_config), *selection, "--out", str(out)])
     monkeypatch.setenv("HMARKET_MODEL_REVISION", "2" * 40)
     rejected = tmp_path / "wrong_revision"
     with pytest.raises(SystemExit, match="2"):
-        main(["--config", str(pilot_config), "--condition", "no_reports", "--out", str(rejected)])
+        main(["--config", str(pilot_config), *selection, "--out", str(rejected)])
     assert not rejected.exists()

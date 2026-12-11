@@ -16,11 +16,14 @@ All 20 buyers share one learned policy, and all five sellers share a separate le
 
 The six conditions are no communication, ratings, truthful gossip, deception, sabotage, and seller adaptation. Each condition has five training seeds and 20 matched held-out markets per seed. Cross-play adds two evaluations without retraining: **IPPO buyers with rule-based sellers**, and **rule-based buyers with IPPO sellers**. Together with the saved all-rule and joint-IPPO runs, these separate the roles’ contributions to the drop in trade. This diagnostic does not use the shopping-list market.
 
-## Focal shopping LLM pilot
+## Focal shopping LLM study
 
 The [LLM config](configs/experiments/shopping_llm.yaml) pins **Qwen 3.6 35B-A3B FP8**, served by **vLLM** on one Oscar L40S. In each of the four shopping conditions, the pilot pairs an all-IPPO market with one where Qwen replaces only buyer 0. The other 19 buyers keep the same frozen IPPO policy from training seed 0. Five matched market seeds (200–204) per condition give 20 pairs; no model is retrained.
 
 Qwen sees the focal buyer’s private needs, current listings, budget, and the same evidence summaries as IPPO—not hidden stock quality or other buyers’ minimums. It returns JSON choices for buying, rating, and gossip. The simulator enforces the same action eligibility and truthfulness rules as for IPPO.
+
+The full study keeps that focal comparison but expands to all five frozen training seeds per
+condition and all 20 held-out market seeds (200–219), for **400 matched pairs**.
 
 ## Where to find results
 
@@ -29,6 +32,7 @@ Qwen sees the focal buyer’s private needs, current listings, budget, and the s
 | Shopping-list IPPO | [`results/train/shopping_lists/`](results/train/shopping_lists/) | `<condition>/seed<N>/eval.csv` for held-out metrics; `train.json` for learning curves; `policy/` for event logs. The full-information calibration is under `no_reports/oracle/`. |
 | Classic joint IPPO | [`results/train/ablation_ippo_joint/`](results/train/ablation_ippo_joint/) | `<condition>/seed<N>/eval/eval.csv` for the paired rule-based comparison; `ippo/` for both checkpoints, training logs, and TensorBoard events. |
 | Classic cross-play | [`results/train/ablation_ippo_cross_play/`](results/train/ablation_ippo_cross_play/) | [`summary.csv`](results/train/ablation_ippo_cross_play/summary.csv) for all four market compositions; `<condition>/seed<N>/eval.csv` for matched rows. |
-| Focal shopping LLM | [`results/train/shopping_llm/`](results/train/shopping_llm/) | `<condition>/eval.csv` for focal and market-wide comparisons; `metadata.json` for checkpoint and model provenance; `usage.json` and `llm/` for usage and decision logs. |
+| Focal shopping LLM pilot | [`results/train/shopping_llm/`](results/train/shopping_llm/) | `<condition>/eval.csv` for focal and market-wide comparisons; `metadata.json` for checkpoint and model provenance; `usage.json` and `llm/` for usage and decision logs. |
+| Full focal shopping LLM study | [`results/train/shopping_llm_full/`](results/train/shopping_llm_full/) | `<condition>/seed<N>/eval.csv` for matched outcomes, with the same provenance, usage, and event logs as the pilot. |
 
 Checkpoints and raw event logs are local Oscar artifacts, not tracked in Git. See the [README](README.md#training-a-learned-agent) for launch commands.

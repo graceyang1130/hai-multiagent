@@ -656,6 +656,23 @@ For a smaller live check, add `--condition no_reports --eval-seeds 200 --out <ne
 Without Slurm, point the pilot at a vLLM endpoint serving that checkpoint and setup via
 `HMARKET_LLM_BASE_URL`, then run `python -m hmarket.shopping.llm_pilot --config configs/experiments/shopping_llm.yaml`.
 
+The **full focal study** uses the same configuration and model, all five shopping IPPO
+checkpoints per condition, and all 20 held-out markets (200–219): 400 matched comparisons.
+For the shared-server run, use one GPU job, with several independent markets sending requests
+to the same local vLLM server. Submit after the runtime and all 20 checkpoints are ready:
+
+```bash
+sbatch --job-name=shopping-qwen-full --cpus-per-task=6 --time=12:00:00 \
+  --export=ALL,HMARKET_VLLM_MAX_SEQS=8 scripts/oscar/shopping_llm.sbatch \
+  configs/experiments/shopping_llm.yaml --study-task 0..19 --workers 8
+```
+
+Full-study outputs go to `results/train/shopping_llm_full/<condition>/seed<N>/`; existing pilot
+results are unchanged.
+`--study-task` also takes a comma-separated set of checkpoint indices for filling in missing
+shards without replacing completed runs. Metadata records worker count and server batch limit.
+
+
 ### LLM agents
 
 - **Setup:** see [`docs/llm-setup.md`](docs/llm-setup.md) (Ollama on a laptop and on Oscar,

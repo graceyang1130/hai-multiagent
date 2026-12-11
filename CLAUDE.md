@@ -181,12 +181,15 @@ scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/
                           ippo_ablation.sbatch (all six ablation rungs with IPPO)
                           ippo_cross_play.sbatch (frozen joint IPPO crossed with rule-based buyers and sellers)
                           shopping_lists.sbatch (four information arms, five IPPO seeds each)
-                          shopping_llm.sbatch (paired focal Qwen FP8 pilot via vLLM on Oscar GPU)
+                          shopping_llm.sbatch (paired focal Qwen FP8 pilot and full study via vLLM)
+                          vllm.sh (shared loopback Qwen server startup for shopping evaluations)
 scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
                           rebuilds the figures; scripts/attack_effects.py prints the README trust tables;
                           scripts/liar_payoff.py: within-market payoff of lying
 notebooks/ippo_results.ipynb   IPPO pilot plots: gossip, surplus, ratings, training, and purchase timing
 paper/figures/            PDF figures for the paper (trust_models_*, trust_mix_*)
+figures/                  Joint IPPO training and cross-play, PDF/PNG (scripts/plot_ippo_collapse.py)
+                          R4 buyer gossip diagnostics, PDF/PNG (scripts/plot_ippo_gossip.py)
 tests/                    pytest suite; -m slow = validation scenarios, -m llm = live LLM
 ```
 
@@ -302,3 +305,13 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   All 30 tasks completed. Switching only buyers back to rules recovered 57% of lost trades;
   switching only sellers recovered 6%. See the study's `summary.csv` for per-condition results.
 - See `CHANGES.md` for the shopping-list, joint IPPO, cross-play, and focal Qwen experiment overview.
+- 2026-12-11: Full focal Qwen study submitted as Oscar GPU array `10448364`. Four shopping
+  conditions × five frozen IPPO training seeds × 20 held-out markets (200–219) yields 400
+  matched pairs. Outputs: `results/train/shopping_llm_full/`; the pilot remains separate.
+  The initial array was cancelled. Replacement job `10449586` removes its partial outputs,
+  benchmarks 1, 4, and 8 simultaneous requests on one vLLM server, then runs all 400 pairs
+  with the fastest measured setting. The shopping IPPO checkpoints and Qwen pilot are retained.
+- 2026-12-11: `figures/ippo_training.pdf` shows five deception-condition training histories;
+  `figures/ippo_cross_play.pdf` shows held-out purchases in all six cross-play conditions.
+- 2026-12-11: `figures/ippo_gossip_*.pdf` compares joint IPPO and rule-based buyer reports
+  in R4. The plotting script uses local event logs and counts each broadcast once.

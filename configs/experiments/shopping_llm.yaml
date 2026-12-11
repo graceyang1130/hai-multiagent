@@ -3,6 +3,9 @@ checkpoint_root: results/train/shopping_lists
 training_seed: 0
 focal_buyer: 0
 eval_seeds: "200..204"
+full_study:
+  training_seeds: "0..4"
+  eval_seeds: "200..219"
 model_revision: 95a723d08a9490559dae23d0cff1d9466213d989
 vllm_version: "0.17.1"
 llm:
