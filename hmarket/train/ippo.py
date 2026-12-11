@@ -1,4 +1,4 @@
-"""Shared-policy IPPO: every buyer learns from its own observations and rewards."""
+"""Shared-policy IPPO: agents learn from their own observations and rewards."""
 from __future__ import annotations
 
 import argparse
@@ -20,12 +20,12 @@ from hmarket.train.env import SingleAgentEnv
 from hmarket.train.evaluate import evaluate, parse_seeds
 from hmarket.wrappers.rl_env import MarketParallelEnv
 
-CONDITIONS = ("r1_no_comm", "r2_ratings", "r3_gossip")
+_CONFIGS = Path(__file__).resolve().parents[2] / "configs"
 _GAMMA, _GAE_LAMBDA = 0.99, 0.95
 
 
 def _advantages(rewards, values, trajectories):
-    """GAE discounts between a buyer's own decisions, never between buyers."""
+    """GAE discounts between an agent's own decisions, never between agents."""
     advantages = np.empty_like(values)
     for rows in trajectories:
         next_value = gae = 0.0
@@ -37,41 +37,77 @@ def _advantages(rewards, values, trajectories):
     return advantages
 
 
+class _Learner:
+    def __init__(self, cfg, role, agents, seed, device):
+        self.agents = agents
+        self.table = ActionTable(role, cfg)
+        # Reuse SB3's networks, optimizer and checkpoint format, not its synchronous collector.
+        self.model = PPO("MlpPolicy", SingleAgentEnv(cfg, agents[0]), seed=seed, device=device,
+                         n_epochs=4, batch_size=256)
+        policy = self.model.policy
+        # Small inference batches stay on CPU alongside the simulator.
+        self.actor = copy.deepcopy(policy).to("cpu") if self.model.device.type == "cuda" else policy
+        self.decisions = 0
+        self.episode_rewards: list[float] = []
+
+
+class _Rollout:
+    """One market's transitions for one role, with an independent trajectory per agent."""
+
+    def __init__(self, learner, n_ticks):
+        self.learner = learner
+        capacity = n_ticks * len(learner.agents)
+        self.features = np.empty((capacity, learner.actor.observation_space.shape[0]), np.float32)
+        self.actions = np.empty((capacity, len(learner.table.nvec)), np.int64)
+        self.values, self.log_probs = np.empty((2, capacity), np.float32)
+        self.rewards = np.zeros(capacity, np.float32)
+        self.history = {a: [] for a in learner.agents}
+        self.offset = 0
+
+    def act(self, obs, infos, decisions):
+        awake = [a for a in self.history if infos[a]["awake"]]
+        if not awake:
+            return
+        end = self.offset + len(awake)
+        rows = slice(self.offset, end)
+        for row, a in enumerate(awake, start=self.offset):
+            self.features[row] = obs[a]
+            self.history[a].append(row)
+        action, value, log_prob = self.learner.actor(torch.from_numpy(self.features[rows]))
+        self.actions[rows] = action.numpy()
+        self.values[rows] = value.flatten().numpy()
+        self.log_probs[rows] = log_prob.numpy()
+        for a, row in zip(awake, self.actions[rows]):
+            decisions[a] = self.learner.table.to_env(row)
+        self.offset = end
+
+    def add_rewards(self, earned):
+        for a, rows in self.history.items():
+            if reward := earned[a]:
+                # Sellers can sell while asleep. No seller can sell before listing on its first wake.
+                self.rewards[rows[-1]] += reward
+
+    def finish(self):
+        rows = slice(self.offset)
+        values, rewards = self.values[rows], self.rewards[rows]
+        advantages = _advantages(rewards, values, self.history.values())
+        batch = (self.features[rows], self.actions[rows], self.log_probs[rows], advantages,
+                 values + advantages)
+        return batch, float(rewards.sum())
+
+
 @torch.inference_mode()
-def _episode(env, actor, table, seed):
+def _episode(env, learners, seed):
     obs, infos = env.reset(seed=seed)
-    capacity = env.engine.n_ticks * len(env.agents)
-    features = np.empty((capacity, actor.observation_space.shape[0]), dtype=np.float32)
-    actions = np.empty((capacity, len(table.nvec)), dtype=np.int64)
-    values, log_probs = np.empty((2, capacity), dtype=np.float32)
-    rewards = np.zeros(capacity, dtype=np.float32)
-    history = {a: [] for a in env.agents}
-    offset = 0
+    rollouts = {role: _Rollout(learner, env.engine.n_ticks) for role, learner in learners.items()}
     while env.agents:
-        awake = [a for a, info in infos.items() if info["awake"]]
-        end = offset + len(awake)
         decisions = {}
-        if awake:
-            batch = features[offset:end]
-            for row, a in enumerate(awake, start=offset):
-                features[row] = obs[a]
-                history[a].append(row)
-            action, value, log_prob = actor(torch.from_numpy(batch))
-            actions[offset:end] = action.numpy()
-            values[offset:end] = value.flatten().numpy()
-            log_probs[offset:end] = log_prob.numpy()
-            decisions = {a: table.to_env(action) for a, action in zip(awake, actions[offset:end])}
+        for rollout in rollouts.values():
+            rollout.act(obs, infos, decisions)
         obs, earned, _, _, infos = env.step(decisions)
-        for a, reward in earned.items():
-            if reward:
-                # Buyers in these posted-price conditions only earn after taking an action.
-                rewards[history[a][-1]] += reward
-        offset = end
-    section = slice(offset)
-    values = values[section]
-    advantages = _advantages(rewards[section], values, history.values())
-    return (features[section], actions[section], log_probs[section], advantages,
-            values + advantages), float(rewards[:offset].sum())
+        for rollout in rollouts.values():
+            rollout.add_rewards(earned)
+    return {role: rollout.finish() for role, rollout in rollouts.items()}
 
 
 def _update(model, batch, rng, *, log_metrics=False):
@@ -110,7 +146,7 @@ def _update(model, batch, rng, *, log_metrics=False):
 
 
 def train_ippo(cfg: SimConfig, out: Path, decisions_per_buyer: int, seed: int, device: str,
-               *, tensorboard: bool = False):
+               *, tensorboard: bool = False, learn_sellers: bool = False):
     if device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested for IPPO, but PyTorch cannot access a GPU")
     writer_cls = None
@@ -121,65 +157,81 @@ def train_ippo(cfg: SimConfig, out: Path, decisions_per_buyer: int, seed: int, d
             raise RuntimeError("Install hmarket[tensorboard] to enable TensorBoard logging") from exc
         writer_cls = SummaryWriter
     buyers = tuple(f"b{i:02d}" for i in range(cfg.buyers.n))
-    env = MarketParallelEnv(cfg, list(buyers))
-    table = ActionTable("buyer", cfg)
-    # SB3 supplies the same network, action distribution, optimizer, and checkpoint format as PPO.
-    # Its standard collector cannot represent buyers that wake at different ticks.
-    model = PPO("MlpPolicy", SingleAgentEnv(cfg, buyers[0]), seed=seed, device=device,
-                n_epochs=4, batch_size=256)
-    # Small inference batches stay on CPU alongside the simulator; CUDA does the updates.
-    actor = (copy.deepcopy(model.policy).to("cpu") if model.device.type == "cuda"
-             else model.policy)
+    sellers = tuple(f"s{i}" for i in range(cfg.sellers.n)) if learn_sellers else ()
+    env = MarketParallelEnv(cfg, [*buyers, *sellers])
+    buyer = _Learner(cfg, "buyer", buyers, seed, device)
+    learners = {"buyer": buyer}
+    if sellers:
+        learners["seller"] = _Learner(cfg, "seller", sellers, seed ^ (1 << 31), device)
     market_rng, batch_rng = (np.random.default_rng(s) for s in np.random.SeedSequence(seed).spawn(2))
     out.mkdir(parents=True)
     (out / "config.yaml").write_text(yaml.safe_dump(dump_config(cfg), sort_keys=False))
     start = time.perf_counter()
     target = decisions_per_buyer * len(buyers)
-    decisions, episode_rewards = 0, []
     writer_context = (writer_cls(str(out / "tensorboard"), flush_secs=15)
                       if writer_cls is not None else nullcontext())
     with writer_context as writer:
-        while decisions < target:
-            actor.set_training_mode(False)
-            batch, reward = _episode(env, actor, table, int(market_rng.integers(10_000, 2**31)))
-            if len(batch[0]) == 0:
+        while buyer.decisions < target:
+            for learner in learners.values():
+                learner.actor.set_training_mode(False)
+            batches = _episode(env, learners, int(market_rng.integers(10_000, 2**31)))
+            if len(batches["buyer"][0][0]) == 0:
                 continue
-            stats = _update(model, batch, batch_rng, log_metrics=writer is not None)
-            if actor is not model.policy:
-                actor.load_state_dict(model.policy.state_dict())
-            decisions += len(batch[0])
-            episode_rewards.append(reward)
-            report = len(episode_rewards) == 1 or len(episode_rewards) % 25 == 0
+            for role, learner in learners.items():
+                batch, reward = batches[role]
+                learner.episode_rewards.append(reward)
+                if len(batch[0]) == 0:
+                    continue
+                stats = _update(learner.model, batch, batch_rng, log_metrics=writer is not None)
+                if learner.actor is not learner.model.policy:
+                    learner.actor.load_state_dict(learner.model.policy.state_dict())
+                learner.decisions += len(batch[0])
+                if writer is not None:
+                    step = learner.decisions
+                    writer.add_scalar(f"rollout/mean_{role}_reward", reward / len(learner.agents), step)
+                    prefix = "ppo" if role == "buyer" else "seller_ppo"
+                    for name, value in zip(("policy_loss", "value_loss", "entropy", "approx_kl"), stats):
+                        writer.add_scalar(f"{prefix}/{name}", value, step)
+            report = len(buyer.episode_rewards) == 1 or len(buyer.episode_rewards) % 25 == 0
             if writer is not None or report:
-                rate = decisions / (time.perf_counter() - start)
+                rate = buyer.decisions / (time.perf_counter() - start)
             if writer is not None:
-                writer.add_scalar("rollout/mean_buyer_reward", reward / len(buyers), decisions)
-                writer.add_scalar("speed/decisions_per_second", rate, decisions)
-                for name, value in zip(("policy_loss", "value_loss", "entropy", "approx_kl"), stats):
-                    writer.add_scalar(f"ppo/{name}", value, decisions)
+                writer.add_scalar("speed/decisions_per_second", rate, buyer.decisions)
             if report:
-                print(f"{decisions:,}/{target:,} decisions; {rate:,.0f} decisions/s", flush=True)
-    model.num_timesteps = decisions
-    model.save(out / "model.zip")
+                print(f"{buyer.decisions:,}/{target:,} buyer decisions; {rate:,.0f} decisions/s",
+                      flush=True)
+    buyer.model.num_timesteps = buyer.decisions
+    buyer.model.save(out / "model.zip")
     result = {"algorithm": "ippo", "buyers": list(buyers), "seed": seed,
-              "device": str(model.device), "rollout_device": "cpu",
-              "torch_version": str(torch.__version__), "decisions": decisions,
+              "device": str(buyer.model.device), "rollout_device": "cpu",
+              "torch_version": str(torch.__version__), "decisions": buyer.decisions,
               "target_decisions_per_buyer": decisions_per_buyer,
-              "wall_time_s": time.perf_counter() - start, "episode_rewards": episode_rewards}
+              "wall_time_s": time.perf_counter() - start, "episode_rewards": buyer.episode_rewards}
+    if sellers:
+        seller = learners["seller"]
+        seller.model.num_timesteps = seller.decisions
+        seller.model.save(out / "seller_model.zip")
+        result.update(sellers=list(sellers), seller_decisions=seller.decisions,
+                      seller_episode_rewards=seller.episode_rewards)
     (out / "train.json").write_text(json.dumps(result, indent=2) + "\n")
     return buyers
 
 
 def main(argv=None):
+    study = yaml.safe_load((_CONFIGS / "studies" / "ablation_200.yaml").read_text())
+    conditions = study["conditions"]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--condition", required=True, choices=CONDITIONS)
+    parser.add_argument("--condition", required=True, choices=tuple(conditions))
     parser.add_argument("--seed", required=True, type=int)
     parser.add_argument("--device", default="cpu", choices=("cpu", "cuda"))
     parser.add_argument("--decisions-per-buyer", type=int, default=1_000_000)
     parser.add_argument("--eval-seeds", default="200..219")
     parser.add_argument("--tensorboard", action="store_true",
                         help="write live training scalars to the run's ippo/tensorboard directory")
-    parser.add_argument("--out", type=Path, default=Path("results/train/ablation_ippo"))
+    parser.add_argument("--learn-sellers", action="store_true",
+                        help="train both roles and remove the per-minute purchase cap")
+    parser.add_argument("--out", type=Path,
+                        help="default: results/train/ablation_ippo[_joint]")
     args = parser.parse_args(argv)
     eval_seeds = parse_seeds(args.eval_seeds)
     if args.decisions_per_buyer <= 0 or args.seed < 0:
@@ -187,15 +239,24 @@ def main(argv=None):
     if (not eval_seeds or len(set(eval_seeds)) != len(eval_seeds)
             or any(not 0 <= s < 10_000 for s in eval_seeds)):
         parser.error("--eval-seeds must be distinct integers from 0 through 9999")
-    base = load_config("configs/base.yaml")
-    study = yaml.safe_load(Path("configs/studies/ablation_200.yaml").read_text())
-    cfg, = plan_study(base, {"name": "ablation_ippo", "seeds": [base.seed],
-                            "conditions": {args.condition: study["conditions"][args.condition]}})
-    out = args.out / args.condition / f"seed{args.seed}"
+    base = load_config(_CONFIGS / "base.yaml")
+    study_name = "ablation_ippo_joint" if args.learn_sellers else "ablation_ippo"
+    overrides = {**conditions[args.condition]}
+    if args.learn_sellers:
+        overrides["economy.one_purchase_per_minute"] = False
+        response = overrides.get("sellers.levers.responsiveness", {})
+        overrides["economy.seller_repricing_enabled"] = not (
+            response.get("dist") == "fixed" and response.get("value") == 0)
+    cfg, = plan_study(base, {"name": study_name, "seeds": [base.seed],
+                            "conditions": {args.condition: overrides}})
+    root = args.out if args.out is not None else Path("results/train") / study_name
+    out = root / args.condition / f"seed{args.seed}"
     print(f"IPPO {args.condition} seed {args.seed} on {args.device}", flush=True)
     buyers = train_ippo(cfg, out / "ippo", args.decisions_per_buyer, args.seed, args.device,
-                        tensorboard=args.tensorboard)
-    evaluate(out / "ippo/model.zip", buyers, cfg, eval_seeds, out / "eval")
+                        tensorboard=args.tensorboard, learn_sellers=args.learn_sellers)
+    seller_model = out / "ippo/seller_model.zip" if args.learn_sellers else None
+    evaluate(out / "ippo/model.zip", buyers, cfg, eval_seeds, out / "eval",
+             seller_model_path=seller_model)
     print(f"Paired results: {out / 'eval/eval.csv'}", flush=True)
 
 

@@ -158,7 +158,8 @@ hmarket/                  the simulator package
   train/                  bc.py (behavior cloning), ppo.py (one learned agent), evaluate.py
                           (paired lever-vs-learned, eval.csv + eval_summary.json)
                           ablation.py (PPO buyer vs lever buyer in each of the six ablation rungs)
-                          ippo.py (all buyers learn locally; optional live TensorBoard logging)
+                          ippo.py (role-local buyer and optional seller policies; TensorBoard)
+  shopping/               shopping-list market, buyer IPPO study, and focal LLM pilot
 configs/base.yaml         default config (mirrors SimConfig(); calibrated defaults)
 configs/presets.yaml      seller/buyer presets (honest, build_then_milk, saboteur, ...)
 configs/personas.yaml     LLM agent personas (system-prompt text, advisor flag)
@@ -167,6 +168,8 @@ configs/sweeps/          example, diffusion, facetious, adversarial (LHS sweeps;
 configs/studies/         ablation (6 rungs), ablation_200 (200 seeds), llm_small, trust_models,
                           trust_mix, llm_trust, r4_split, liar_payoff (run with study.py)
 configs/experiments/     llm_small.yaml (base config for the LLM study)
+                          shopping_lists.yaml (repeat shopping, fixed prices, reward weights)
+                          shopping_llm.yaml (frozen IPPO peers vs one Qwen buyer)
 configs/train/           buyer.yaml, seller.yaml (training configs, n_ticks_range)
 results/                  tracked: per study index/metrics/summary/paired.csv, eval.csv + eval_summary.json,
                           train.json (learning curves); calibration/summary.json
@@ -174,7 +177,10 @@ scripts/oscar/            sync.sh / pull.sh (laptop <-> Oscar), setup.sh, study/
                           submit_all.sh (all real runs with dependencies), submit_trust.sh
                           (llm_trust + learned-buyer evals in default/honest/milk/smear markets)
                           ppo_ablation.sbatch (six rungs × five PPO seeds, CPU or CUDA)
-                          ippo_ablation.sbatch (baseline, ratings, and truthful gossip with IPPO)
+                          ippo_ablation.sbatch (all six ablation rungs with IPPO)
+                          ippo_cross_play.sbatch (frozen joint IPPO crossed with rule-based buyers and sellers)
+                          shopping_lists.sbatch (four information arms, five IPPO seeds each)
+                          shopping_llm.sbatch (paired focal Qwen FP8 pilot via vLLM on Oscar GPU)
 scripts/make_trust_mix.py generates configs/studies/trust_mix.yaml; scripts/make_figures.sh
                           rebuilds the figures; scripts/attack_effects.py prints the README trust tables;
                           scripts/liar_payoff.py: within-market payoff of lying
@@ -271,3 +277,26 @@ Work branch: **`grace`** (all work lives here; `main` holds only the initial com
   `10250473` (ratings) and `10250474` (truthful gossip), with the same PyTorch build and budget.
 - 2026-12-07: Future IPPO runs can log buyer reward and PPO diagnostics live via `--tensorboard`.
 - 2026-12-08: IPPO pilot plots and their analysis are in `notebooks/ippo_results.ipynb`.
+- 2026-12-09: Added joint IPPO for all six rungs: all buyers and sellers learn separately by
+  role. Both evaluation arms allow multiple purchases per minute, and listed prices are fixed
+  until the seller-adaptation rung. Joint runs live in `results/train/ablation_ippo_joint/`.
+  Oscar batch arrays `10382023`–`10382028` (r1–r6, five seeds each, 400,000 buyer turns
+  per buyer on average) log live reward curves for both roles.
+- 2026-12-09: Added a separate shopping-list experiment with fixed-price specialists, private
+  item thresholds, recurring budgets, and item-specific reporting. Its YAML and launcher are
+  linked from README → Shopping-list IPPO experiment.
+  Oscar batch `10383012`–`10383015`: no reports, ratings, truthful gossip, deceptive gossip
+  (five seeds each; 100,000 decisions per buyer; held-out markets 200–219). On separate
+  calibration seeds, the greedy full-information reference filled 89% of slots and 49% of lists.
+- 2026-12-09: Added focal Qwen evaluation in the shopping experiment. The matched arms replace
+  just buyer 0; all other buyers use the same frozen IPPO policy. See README → Focal shopping LLM pilot.
+  The original Ollama smoke `10385175` failed before evaluation; dependent pilot `10385176` was cancelled.
+- 2026-12-10: Shopping LLM pilot now uses Qwen 3.6 35B-A3B FP8 via vLLM on one Oscar L40S.
+  Oscar cache repair `10386476` completed. GPU smoke `10386493` finished the paired ratings
+  market with 87 valid model decisions and no invalid responses; four-condition pilot `10386494` started.
+- 2026-12-10: Added matched cross-play for joint IPPO. It switches one role at a time back
+  to rules without retraining; all four market compositions are compared on the same seeds.
+  Oscar arrays `10412407`–`10412412` cover six conditions, five training seeds each, and 20
+  held-out markets per seed. Outputs: `results/train/ablation_ippo_cross_play/`.
+  All 30 tasks completed. Switching only buyers back to rules recovered 57% of lost trades;
+  switching only sellers recovered 6%. See the study's `summary.csv` for per-condition results.

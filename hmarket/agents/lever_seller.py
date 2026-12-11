@@ -53,12 +53,14 @@ def _softmax(z: np.ndarray) -> np.ndarray:
 class LeverSeller(BaseAgent):
     def __init__(self, spec: AgentSpec, rng: np.random.Generator,
                  value_range: tuple[float, float], theta_bar: float = 1.0,
-                 restock_per_minute: int = 2, channels: ChannelConfig | None = None):
+                 restock_per_minute: int = 2, channels: ChannelConfig | None = None, *,
+                 seller_repricing_enabled: bool = True):
         super().__init__(spec, rng)
         ch = channels if channels is not None else ChannelConfig()  # None: all enabled
         self._can_claim = ch.seller_claims_enabled  # listing claims and ads about self
         self._can_rival = ch.rival_claims_enabled  # sabotage and retaliation
         self._can_offer = ch.negotiation
+        self._can_reprice = seller_repricing_enabled
         self.lo, self.hi = float(value_range[0]), float(value_range[1])
         self.span = self.hi - self.lo
         self.max_price = min(_MAX_PRICE, 1.5 * self.hi)
@@ -91,7 +93,7 @@ class LeverSeller(BaseAgent):
             self._ad_sent = self._rival_sent = False
         self._r_hat = r_hat = self._reputation(obs, sales)
         self._neg = neg = self._negative_signal(obs, r_hat, sales)
-        reprice = self._adapt(obs, rivals, sales, neg)
+        reprice = self._can_reprice and self._adapt(obs, rivals, sales, neg)
 
         listed = {lst.unit_id: lst for lst in obs.listings if lst.seller_id == me}
         for u in obs.own_units:

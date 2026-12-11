@@ -609,6 +609,8 @@ class Engine:
             lst = w.listings[unit.unit_id] = Listing(unit.unit_id, aid, p, None)
             event = "list"
         else:
+            if not self.cfg.economy.seller_repricing_enabled:
+                raise _Invalid("repricing_disabled", "a listed unit's price is fixed")
             lst.price = p
             event = "reprice"
         self._log(event, seller=aid, unit_id=unit.unit_id, price=p, claim=lst.claim,
@@ -660,7 +662,8 @@ class Engine:
         w.purchases[buyer].append(
             PurchaseRecord(self._n_purchases, seller, unit.unit_id, price, u, expectation))
         self._n_purchases += 1
-        w.bought_this_minute.add(buyer)
+        if eco.one_purchase_per_minute:
+            w.bought_this_minute.add(buyer)
         w.sales_log.append((self._tick, seller))
         self._sold_tick.add(unit.unit_id)
         self._log("purchase", buyer=buyer, seller=seller, unit_id=unit.unit_id, price=price,

@@ -30,7 +30,9 @@ def make_agent(spec: AgentSpec, rng: np.random.Generator, cfg: SimConfig, llm_cl
         return LLMAgent(spec, rng, llm_client, persona=persona, value_range=eco.value_range,
                         channels=cfg.channels, end_warning_minutes=cfg.end_warning_minutes,
                         money_risk_aversion=eco.money_risk_aversion, endowment=eco.endowment,
-                        advisor=bool(info.get("advisor")), n_sellers=cfg.sellers.n)
+                        advisor=bool(info.get("advisor")), n_sellers=cfg.sellers.n,
+                        one_purchase_per_minute=eco.one_purchase_per_minute,
+                        seller_repricing_enabled=eco.seller_repricing_enabled)
     if spec.kind == "tran_cohen":
         if spec.role != "buyer":
             raise ValueError(f"kind 'tran_cohen' is for buyers only, not {spec.agent_id}")
@@ -40,4 +42,5 @@ def make_agent(spec: AgentSpec, rng: np.random.Generator, cfg: SimConfig, llm_cl
     if spec.role == "buyer":
         return LeverBuyer(spec, rng, eco.value_range, cfg.sellers.n, channels=cfg.channels)
     return LeverSeller(spec, rng, eco.value_range, theta_bar=theta_bar,
-                       restock_per_minute=eco.restock_per_minute, channels=cfg.channels)
+                       restock_per_minute=eco.restock_per_minute, channels=cfg.channels,
+                       seller_repricing_enabled=eco.seller_repricing_enabled)

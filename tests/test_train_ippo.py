@@ -6,8 +6,10 @@ import pytest
 
 pytest.importorskip("stable_baselines3")
 
-from hmarket.sim.config import SimConfig  # noqa: E402
-from hmarket.train.ippo import _advantages, train_ippo  # noqa: E402
+from hmarket.events.writer import EventWriter, read_events  # noqa: E402
+from hmarket.sim.config import EconomyConfig, SimConfig  # noqa: E402
+from hmarket.train.ippo import _Learner, _advantages, _episode, train_ippo  # noqa: E402
+from hmarket.wrappers.rl_env import MarketParallelEnv  # noqa: E402
 
 
 def test_advantages_follow_buyer_not_tick_order():
@@ -20,6 +22,25 @@ def test_advantages_follow_buyer_not_tick_order():
     middle = 0.99 * 5 - 4 + decay * last
     np.testing.assert_allclose(got, [0.99 * 4 - 2 + decay * middle, 11 - 3, middle, last],
                                atol=1e-6)
+
+
+def test_joint_rollout_keeps_seller_reward_from_sales_while_asleep(tmp_path):
+    cfg = SimConfig(n_ticks=24, economy=EconomyConfig(one_purchase_per_minute=False))
+    buyers = tuple(f"b{i:02d}" for i in range(cfg.buyers.n))
+    sellers = tuple(f"s{i}" for i in range(cfg.sellers.n))
+    learners = {role: _Learner(cfg, role, agents, 0, "cpu")
+                for role, agents in (("buyer", buyers), ("seller", sellers))}
+    log = tmp_path / "rollout.jsonl"
+    with EventWriter(log) as writer:
+        env = MarketParallelEnv(cfg, [*buyers, *sellers], writer=writer)
+        rollout = _episode(env, learners, seed=200)
+    events = list(read_events(log))
+    awake = {(e["agent"], e["tick"]) for e in events if e["type"] == "observe"}
+    assert any(e["type"] == "purchase" and e["seller_reward"] != 0
+               and (e["seller"], e["tick"]) not in awake for e in events)
+    totals = events[-1]["totals"]
+    for role, agents in (("buyer", buyers), ("seller", sellers)):
+        assert rollout[role][1] == pytest.approx(sum(totals[a] for a in agents), abs=5e-5)
 
 
 def test_tensorboard_events_match_completed_training(tmp_path):

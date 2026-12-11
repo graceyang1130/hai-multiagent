@@ -1,0 +1,43 @@
+# Treatment is selected separately; the supplier grid is shared by all four arms.
+n_buyers: 20
+item_types: [A, B, C, D, E, F, G, H, I, J]
+needs_per_buyer: 5
+strict_needs_per_buyer: 2
+basic_minimum: [6, 8]
+strict_minimum: [13, 15]
+cycles: 6
+shopping_turns: 12
+report_turns: 3
+allowance: 30
+quality_range: [0, 20]
+gossip_delay: 2
+gossip_neighbors: 4
+gossip_fanout: 2
+reward:
+  B: 12
+  alpha: 0.25
+
+# Every seller has two budget and two premium offerings. All pairs use fixed prices
+# and normal qualities truncated to quality_range. F–J have more quality overlap.
+# Keep enough qualifying inventory for strict needs without changing posted prices.
+suppliers:
+  - {item: A, seller: s0, price: 4, stock: 10, quality: {type: normal, mu: 9.5, sigma: 1.1}}
+  - {item: A, seller: s1, price: 9, stock: 7, quality: {type: normal, mu: 16.5, sigma: 1.6}}
+  - {item: B, seller: s1, price: 4, stock: 10, quality: {type: normal, mu: 10.0, sigma: 1.17}}
+  - {item: B, seller: s2, price: 9, stock: 6, quality: {type: normal, mu: 16.2, sigma: 1.7}}
+  - {item: C, seller: s2, price: 4, stock: 10, quality: {type: normal, mu: 9.8, sigma: 1.04}}
+  - {item: C, seller: s3, price: 9, stock: 7, quality: {type: normal, mu: 16.8, sigma: 1.5}}
+  - {item: D, seller: s3, price: 4, stock: 10, quality: {type: normal, mu: 10.2, sigma: 1.1}}
+  - {item: D, seller: s4, price: 9, stock: 6, quality: {type: normal, mu: 16.0, sigma: 1.9}}
+  - {item: E, seller: s4, price: 4, stock: 10, quality: {type: normal, mu: 9.7, sigma: 1.17}}
+  - {item: E, seller: s0, price: 9, stock: 7, quality: {type: normal, mu: 16.4, sigma: 1.8}}
+  - {item: F, seller: s0, price: 4, stock: 10, quality: {type: normal, mu: 11.9, sigma: 2.02}}
+  - {item: F, seller: s2, price: 8, stock: 7, quality: {type: normal, mu: 15.8, sigma: 2.25}}
+  - {item: G, seller: s1, price: 3.5, stock: 10, quality: {type: normal, mu: 11.4, sigma: 2.21}}
+  - {item: G, seller: s3, price: 8, stock: 7, quality: {type: normal, mu: 15.3, sigma: 2.03}}
+  - {item: H, seller: s2, price: 4, stock: 10, quality: {type: normal, mu: 12.4, sigma: 1.82}}
+  - {item: H, seller: s4, price: 8.5, stock: 6, quality: {type: normal, mu: 15.5, sigma: 2.25}}
+  - {item: I, seller: s3, price: 4, stock: 10, quality: {type: normal, mu: 12.2, sigma: 2.08}}
+  - {item: I, seller: s0, price: 8.5, stock: 7, quality: {type: normal, mu: 16.1, sigma: 2.33}}
+  - {item: J, seller: s4, price: 3.5, stock: 10, quality: {type: normal, mu: 11.8, sigma: 1.95}}
+  - {item: J, seller: s1, price: 7.5, stock: 6, quality: {type: normal, mu: 14.9, sigma: 2.48}}

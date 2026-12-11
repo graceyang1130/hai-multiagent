@@ -251,6 +251,14 @@ def test_decode_seller_prices_positive():
         decode_action(_seller_action([1] * 3, [0] * 3), obs, "seller")  # no spec
 
 
+def test_decode_seller_can_list_but_not_reprice_when_prices_are_fixed():
+    cfg = SimConfig(economy=EconomyConfig(stock=3, seller_repricing_enabled=False))
+    dec = decode_action(_seller_action([2, 2, 1], [4, 2, 0]), seller_obs(), "seller",
+                        spec=seller_spec(), cfg=cfg)
+    assert dec.prices == {2: 18}
+    assert dec.claims == {1: 15, 2: 15.5}
+
+
 def test_decode_clips_and_handles_nan():
     """Rulings R25 and R27: continuous fields are clipped to their Box bounds, non-finite values
     mean "none", and discrete fields may be shape-(1,) arrays or NaN."""

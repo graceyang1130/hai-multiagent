@@ -53,7 +53,12 @@ def bootstrap_ci(x, n_boot: int = 2000) -> list[float]:
 
 def evaluate(model_path, agent: str | tuple[str, ...], cfg: SimConfig, seeds, out,
              compress: bool = True,
-             deterministic: bool = False) -> pd.DataFrame:
+             deterministic: bool = False, *, seller_model_path=None) -> pd.DataFrame:
+    """Pair a learned policy profile with the same market of rule-based agents.
+
+    With a separate seller model, the first model serves the given buyers, the second all
+    sellers, and reward is summed across both roles. Per-role outcomes stay in separate columns.
+    """
     out = Path(out)
     model = load_policy(model_path)
     seeds = [int(s) for s in seeds]
@@ -65,12 +70,26 @@ def evaluate(model_path, agent: str | tuple[str, ...], cfg: SimConfig, seeds, ou
         *METRICS, "n_purchases", "mean_price_paid", "seller_profit_mean")
     policy_json = {"model": record["path"], "sha256": record["sha256"], **slots,
                    "deterministic": deterministic}
+    seller_model = None
+    extra = {}
+    if seller_model_path is not None:
+        seller_model = load_policy(seller_model_path)
+        sellers = tuple(f"s{i}" for i in range(cfg.sellers.n))
+        agents = (*agents, *sellers)
+        slots = {"agents": list(agents)}
+        seller_record = {"path": str(seller_model_path),
+                         "sha256": hashlib.sha256(Path(seller_model_path).read_bytes()).hexdigest()}
+        extra["seller_model"] = seller_record
+        policy_json.update(**slots, seller_model=seller_record["path"],
+                           seller_sha256=seller_record["sha256"])
+        metrics = (*metrics, "lie_rate_gossip", "lie_rate_claim", "fabrication_rate", "sabotage_rate")
     rows = []
     for seed in seeds:
         c = dataclasses.replace(cfg, seed=int(seed))
         lever = run_simulation(c, out / "lever", compress=compress)
         def factory(spec, rng):
-            return PolicyAgent(spec, rng, model, c, deterministic=deterministic)
+            role_model = seller_model if seller_model is not None and spec.role == "seller" else model
+            return PolicyAgent(spec, rng, role_model, c, deterministic=deterministic)
 
         pol = run_simulation(c, out / "policy", compress=compress,
                              agent_overrides=dict.fromkeys(agents, factory))
@@ -87,7 +106,7 @@ def evaluate(model_path, agent: str | tuple[str, ...], cfg: SimConfig, seeds, ou
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "eval.csv", index=False)
     summary = {"n": len(df), "mean_diff": float(df["reward_diff"].mean()),
-               "ci95": bootstrap_ci(df["reward_diff"]), "model": record, **slots,
+               "ci95": bootstrap_ci(df["reward_diff"]), "model": record, **extra, **slots,
                "seeds": seeds, "deterministic": deterministic,
                "config_hash": config_hash(cfg)}
     (out / "eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n")

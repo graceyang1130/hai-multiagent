@@ -91,7 +91,7 @@ def _money_text(a: float, endowment: float) -> str:
 
 
 def _buyer_rules(ch: ChannelConfig, lo: float, hi: float, a: float = 0.01,
-                 endowment: float = 100.0) -> str:
+                 endowment: float = 100.0, one_purchase_per_minute: bool = True) -> str:
     if not ch.ratings_enabled:
         ratings = "- Ratings are disabled.\n"
     else:
@@ -99,12 +99,13 @@ def _buyer_rules(ch: ChannelConfig, lo: float, hi: float, a: float = 0.01,
                    "the rating board. Everyone sees the board.")
         ratings += (" You can only rate sellers you have bought from: rate the purchases listed "
                     "in your purchase history.\n" if ch.ratings_verified else "\n")
+    purchase_period = "minute" if one_purchase_per_minute else "turn"
     return (
         f"- Each unit has a hidden quality from {lo:g} to {hi:g}. You learn a unit's quality "
         "only after you buy it. A listing may show the seller's claimed quality; claims can be "
         "false.\n"
         "- Buying: choose one listed unit by its unit_id. You can buy at most one unit per "
-        "minute, and you cannot spend more cash than you have. You may also buy nothing.\n"
+        f"{purchase_period}, and you cannot spend more cash than you have. You may also buy nothing.\n"
         "- Your payoff: every unit you buy is worth its quality to you. " + _money_text(
             a, endowment) + " Buying nothing is worth 0, so paying more than a unit is worth "
         "to you lowers your payoff.\n"
@@ -122,7 +123,7 @@ def _buyer_rules(ch: ChannelConfig, lo: float, hi: float, a: float = 0.01,
     )
 
 
-def _seller_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
+def _seller_rules(ch: ChannelConfig, lo: float, hi: float, seller_repricing_enabled: bool) -> str:
     kinds = (
         "  - ad: to a buyer in your reach; about yourself it advertises your quality, about "
         "another seller it is a claim about that rival;\n"
@@ -135,11 +136,12 @@ def _seller_rules(ch: ChannelConfig, lo: float, hi: float) -> str:
     if ch.ratings_enabled and not ch.ratings_verified:
         ratings = (f"- Ratings: you can post a public rating ({lo:g} to {hi:g}) of any seller "
                    "on the rating board.\n")
+    reprice = "" if seller_repricing_enabled else "- Once listed, a unit's price is fixed.\n"
     return (
         f"- You hold units for sale. You see each unit's true quality ({lo:g} to {hi:g}); "
         "buyers learn it only after they buy. New units arrive each minute.\n"
         f"- Pricing: set a price (above 0, at most {1.5 * hi:g}) for any of your units by its "
-        "unit_id. Pricing an unlisted unit lists it.\n"
+        "unit_id. Pricing an unlisted unit lists it.\n" + reprice +
         "- Claims: you can post a claimed quality on any of your listed units. Buyers see it. "
         "A claim does not have to be true.\n"
         "- Your payoff: each unit you sell earns its price minus its cost. Unsold units earn "
@@ -159,7 +161,8 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
                  heard: list[tuple[str, str, str]] | None = None,
                  theta: float = 1.0, money_risk_aversion: float = 0.01,
                  endowment: float = 100.0,
-                 advisor_lines: list[str] | None = None) -> list[dict]:
+                 advisor_lines: list[str] | None = None, one_purchase_per_minute: bool = True,
+                 seller_repricing_enabled: bool = True) -> list[dict]:
     """System prompt (role rules, payoff, "you cannot see the clock", reply schema) and user
     prompt (the observation as text). `channels` None means every channel is on. `notes` (the
     agent's earlier plans) and `heard` (earlier inbox lines as (msg_id, sender, text)) are its
@@ -169,8 +172,8 @@ def build_prompt(obs: Observation, role: str, persona: str, *,
     `advisor_lines` (one per seller) add a "Reputation advisor" block after the observation."""
     ch = channels if channels is not None else ChannelConfig()
     lo, hi = value_range
-    rules = (_buyer_rules(ch, lo, hi, money_risk_aversion, endowment) if role == "buyer"
-             else _seller_rules(ch, lo, hi))
+    rules = (_buyer_rules(ch, lo, hi, money_risk_aversion, endowment, one_purchase_per_minute)
+             if role == "buyer" else _seller_rules(ch, lo, hi, seller_repricing_enabled))
     intro = f"You are {obs.agent_id}, a {role} in a small online market."
     closing = (" and when the market is about to close" if end_warning_minutes is not None
                else "")
@@ -525,7 +528,8 @@ class LLMAgent(BaseAgent):
                  channels: ChannelConfig | None = None,
                  end_warning_minutes: int | None = None,
                  money_risk_aversion: float = 0.01, endowment: float = 100.0,
-                 advisor: bool = False, n_sellers: int = 1):
+                 advisor: bool = False, n_sellers: int = 1, one_purchase_per_minute: bool = True,
+                 seller_repricing_enabled: bool = True):
         super().__init__(spec, rng)
         self.client = client
         self.money_risk_aversion, self.endowment = float(money_risk_aversion), float(endowment)
@@ -533,6 +537,8 @@ class LLMAgent(BaseAgent):
         self.value_range = (float(value_range[0]), float(value_range[1]))
         self.channels = channels
         self.end_warning_minutes = end_warning_minutes
+        self.one_purchase_per_minute = one_purchase_per_minute
+        self.seller_repricing_enabled = seller_repricing_enabled
         self._plans: deque[str] = deque(maxlen=MEMORY_PLANS)
         # Received messages, newest MEMORY_HEARD: their lines are shown, and forward_of may
         # name them. Their structured content is never shown.
@@ -557,6 +563,8 @@ class LLMAgent(BaseAgent):
                               notes=list(self._plans), theta=self.theta,
                               money_risk_aversion=self.money_risk_aversion,
                               endowment=self.endowment, advisor_lines=lines,
+                              one_purchase_per_minute=self.one_purchase_per_minute,
+                              seller_repricing_enabled=self.seller_repricing_enabled,
                               heard=[(m.msg_id, m.sender, m.text) for m in self._heard])
         known = list(self._heard)
         self._heard.extend(obs.inbox)

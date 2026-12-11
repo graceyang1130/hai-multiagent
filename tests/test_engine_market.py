@@ -164,6 +164,24 @@ def test_one_purchase_per_clock_minute():
     assert len(h.invalid(B0)) == 1
 
 
+def test_unlimited_minute_preserves_budget_and_inventory():
+    h = Harness(cfg(economy=EconomyConfig(endowment=10, one_purchase_per_minute=False, **OLD_ECON)))
+    a, b = listed(h)
+    h.step(b00=Decision(purchase=a))
+    assert not h.obs[B0].bought_this_minute
+    h.step(b00=Decision(purchase=b))
+    assert [e["tick"] for e in h.log.of("purchase", buyer=B0)] == [1, 2]
+    assert h.w.cash[B0] == 0 and not h.w.listings and not h.invalid(B0)
+
+
+def test_fixed_listing_rejects_price_change():
+    h = Harness(cfg(economy=EconomyConfig(seller_repricing_enabled=False, **OLD_ECON)))
+    a, _ = listed(h, price=5)
+    h.step(s0=Decision(prices={a: 8}))
+    assert h.w.listings[a].price == 5
+    assert h.invalid(S0)[0]["reason"] == "repricing_disabled"
+
+
 def test_budget_enforced():
     h = Harness(cfg(economy=EconomyConfig(endowment=5.0, **OLD_ECON)))
     a, b = h.units(S0)

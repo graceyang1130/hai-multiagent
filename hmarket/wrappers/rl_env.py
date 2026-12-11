@@ -241,7 +241,7 @@ def decode_action(action: dict, obs: Observation, role: str, max_listings: int =
     for u, pm, ci in zip(_own_units(obs, eco.stock), mults, infl):  # own units, by unit id
         price = float(min(max_price, max(_MIN_PRICE, pm * base)))
         lst = listed.get(u.unit_id)
-        if lst is None or lst.price != price:
+        if lst is None or (eco.seller_repricing_enabled and lst.price != price):
             dec.prices[u.unit_id] = price
         claim = float(u.value + ci)
         if ch.seller_claims_enabled and (lst is None or lst.claim != claim):

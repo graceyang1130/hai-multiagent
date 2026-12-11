@@ -1,0 +1,67 @@
+{
+  "n": 20,
+  "mean_diff": -1102.5524261106698,
+  "ci95": [
+    -1196.737815701635,
+    -989.4334602964312
+  ],
+  "model": {
+    "path": "results/train/ablation_ippo_joint/r2_ratings/seed3/ippo/model.zip",
+    "sha256": "c38bdaa0877fafc1203a1f7b5d0ab27e8e27b2d7d230fa9746983939dba55f6c"
+  },
+  "seller_model": {
+    "path": "results/train/ablation_ippo_joint/r2_ratings/seed3/ippo/seller_model.zip",
+    "sha256": "95e55fb844720a9fa9b51a928621402e0db0e63d7f857801f2ecdc6f934b13be"
+  },
+  "agents": [
+    "b00",
+    "b01",
+    "b02",
+    "b03",
+    "b04",
+    "b05",
+    "b06",
+    "b07",
+    "b08",
+    "b09",
+    "b10",
+    "b11",
+    "b12",
+    "b13",
+    "b14",
+    "b15",
+    "b16",
+    "b17",
+    "b18",
+    "b19",
+    "s0",
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+  ],
+  "seeds": [
+    200,
+    201,
+    202,
+    203,
+    204,
+    205,
+    206,
+    207,
+    208,
+    209,
+    210,
+    211,
+    212,
+    213,
+    214,
+    215,
+    216,
+    217,
+    218,
+    219
+  ],
+  "deterministic": false,
+  "config_hash": "a69b4cf1cd9d"
+}

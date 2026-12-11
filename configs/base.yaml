@@ -19,6 +19,8 @@ economy:
   - 0.0
   - 20.0
   p_ref: 10.0
+  one_purchase_per_minute: true
+  seller_repricing_enabled: true
 channels:
   ratings_enabled: true
   ratings_verified: true

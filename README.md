@@ -531,33 +531,55 @@ sbatch --partition=gpu --gres=gpu:1 --array=24,29 \
 
 Training records the device and PyTorch version in `train.json`; paired evaluation still uses CPU.
 
-#### IPPO across the first three ablation conditions
+#### IPPO across all six ablation conditions
 
-In baseline, ratings, and truthful gossip, one shared policy controls all 20 buyers. The
-actor and critic each get only the acting buyer's observation, and each buyer's own purchase
-rewards determine its updates. Sellers stay rule-based. IPPO can rate and send truthful
-direct gossip where enabled; the learned policy does not complain or forward messages.
+Each [`ablation_200` condition](configs/studies/ablation_200.yaml) trains a separate shared
+policy for all 20 buyers. The actor and critic get only the acting buyer's observation, and
+each buyer's own purchase rewards determine its updates. By default sellers stay rule-based. Learned
+buyers can rate and send direct gossip where enabled. Reporting is constrained to purchase
+evidence in the truthful conditions; in conditions 4–6, buyers can misreport quality and
+fabricate gossip. The learned buyers do not complain or forward messages.
 
 ```bash
 mkdir -p results/slurm
-export PPO_PYTHON="$gpu_env/bin/python"
-sbatch --array=0-4%1 scripts/oscar/ippo_ablation.sbatch r1_no_comm --decisions-per-buyer 400000
-for condition in r2_ratings r3_gossip; do
-    sbatch --partition=gpu --gres=gpu:1 --array=0-4%1 \
-        scripts/oscar/ippo_ablation.sbatch "$condition" --device cuda --decisions-per-buyer 400000
+for condition in r1_no_comm r2_ratings r3_gossip r4_deception r5_sabotage r6_adaptation; do
+    sbatch --job-name="ippo-$condition" scripts/oscar/ippo_ablation.sbatch "$condition" \
+        --decisions-per-buyer 400000
 done
 ```
 
 IPPO counts `--decisions-per-buyer` as an average across the 20 buyers, with training ending
 at a complete market episode. One million per buyer matches the earlier PPO run's experience
-budget; it is not a convergence criterion. The three-condition pilot uses 400,000 per buyer
+budget; it is not a convergence criterion. The six-condition experiment uses 400,000 per buyer
 on every arm. Training and paired evaluation on seeds 200–219 write to
 `results/train/ablation_ippo/<condition>/seed<N>/`.
 The Slurm time limit is 18 hours per seed. CUDA jobs run simulation and action sampling on CPU
-and policy updates on GPU. The launch above uses the same PyTorch build for all three
-conditions, though the baseline and messaging conditions still differ in optimizer device.
+and policy updates on GPU. To launch on GPU, use the CUDA environment above and add
+`--partition=gpu --gres=gpu:1` to `sbatch` and `--device cuda` to the script arguments.
 
-[`notebooks/ippo_results.ipynb`](notebooks/ippo_results.ipynb) visualizes the pilot's gossip
+For joint IPPO, append `--learn-sellers` to the job script arguments. The five sellers share
+a separate, locally observed policy and train on their own sale profits. Each buyer can buy
+once **per turn**, even if it has already bought in the same minute. Sellers can set prices
+on new listings in every condition, but existing listing prices are fixed until condition 6.
+Both market rules apply to the paired rule-based comparison too. The uncapped joint experiment
+writes to `results/train/ablation_ippo_joint/` rather than the buyer-only directory. Each seed
+saves the buyer checkpoint as `ippo/model.zip` and the seller checkpoint as `ippo/seller_model.zip`.
+
+The joint cross-play adds IPPO buyers with rule-based sellers and rule-based buyers with IPPO
+sellers. It reuses the same checkpoints, saved controls, and held-out seeds, without retraining.
+Run one CPU array per condition:
+
+```bash
+mkdir -p results/slurm
+for condition in r1_no_comm r2_ratings r3_gossip r4_deception r5_sabotage r6_adaptation; do
+    sbatch --job-name="cross-play-$condition" scripts/oscar/ippo_cross_play.sbatch "$condition"
+done
+```
+
+Each `results/train/ablation_ippo_cross_play/<condition>/seed<N>/eval.csv` compares all four
+market compositions on trades, surplus, seller profit, and prices.
+
+[`notebooks/ippo_results.ipynb`](notebooks/ippo_results.ipynb) visualizes the first three arms'
 timing, paired surplus effects, rating coverage, training reward, and purchases by minute.
 Install `.[notebook]` and open it with JupyterLab. Re-executing needs the IPPO evaluation logs
 and training summaries.
@@ -574,6 +596,65 @@ Open `http://localhost:6006` (forward the port over SSH if TensorBoard runs on O
 Each seed writes events under `ippo/tensorboard/`. Charts show mean buyer reward per market,
 PPO losses, entropy, approximate KL, and throughput against total buyer decisions. The reward
 curve comes from training markets, not the held-out evaluation.
+
+### Shopping-list IPPO experiment
+
+[`configs/experiments/shopping_lists.yaml`](configs/experiments/shopping_lists.yaml) defines a
+separate market. Five fixed-price suppliers each carry four of the ten item types, with two
+suppliers per item. Buyers keep the same five private needs across six cycles. Each cycle
+renews stock, needs, and a 30-unit allowance, with a report-only window before the next cycle.
+Buyers can buy once on every shopping turn for any unfilled slot. Both successful and failed
+purchases cost money; only a qualifying purchase earns `B + alpha * (quality - minimum)`.
+
+Each IPPO arm trains buyer policies only: no reports, truthful public ratings, ratings plus
+truthful private gossip, or ratings plus private gossip that can misreport. Both channels
+refer to a specific seller and item; each can report a piece of purchase evidence once.
+The deception contrast holds the public ratings and fixed prices unchanged.
+
+```bash
+mkdir -p results/slurm
+CONFIG=configs/experiments/shopping_lists.yaml
+for condition in no_reports ratings truthful_gossip deceptive_gossip; do
+    sbatch --job-name="shopping-$condition" scripts/oscar/shopping_lists.sbatch "$condition" \
+        --config "$CONFIG" --decisions-per-buyer 100000 --tensorboard
+done
+```
+
+The five training seeds use identical market seeds across arms for evaluation (`200..219`).
+Each run saves its resolved `config.yaml`, `train.json`, policy checkpoint and per-market
+`eval.csv` under `results/train/shopping_lists/<condition>/seed<N>/`. To test reward weights
+without replacing earlier runs, append `--set reward.B=14 reward.alpha=0.5 --out <new-root>`.
+The same overrides work for stocks and thresholds, e.g. `--set suppliers.0.stock=11`.
+Use `python -m hmarket.shopping.study --config "$CONFIG" --condition no_reports --oracle-only --eval-seeds 100..119`
+for a stock/budget check on separate calibration seeds with a greedy buyer that can inspect
+quality. This is not a welfare bound.
+
+#### Focal shopping LLM pilot
+
+[`configs/experiments/shopping_llm.yaml`](configs/experiments/shopping_llm.yaml) pairs two
+markets on each of seeds 200–204 in all four conditions. Both use the same frozen shopping
+IPPO checkpoint (training seed 0); only the focal arm replaces buyer 0 with Qwen 3.6 35B-A3B FP8.
+The prompt renders the same local evidence aggregates IPPO receives, and the existing market
+rules enforce eligibility and truthfulness. Each condition writes the paired `eval.csv`,
+model provenance, and both event logs under `results/train/shopping_llm/`.
+
+The Oscar launcher serves the pinned Hugging Face snapshot on one L40S with vLLM. It runs
+offline, with thinking disabled for the short JSON actions. Prepare the runtime and model
+cache once, then submit after all four seed-0 checkpoints are available:
+
+```bash
+mkdir -p results/slurm
+uv venv --python "$(realpath .venv/bin/python)" "$HOME/scratch/hmarket-vllm-0.17.1"
+UV_CACHE_DIR="$HOME/scratch/uv-cache" uv pip install \
+  --python "$HOME/scratch/hmarket-vllm-0.17.1/bin/python" 'vllm==0.17.1' --torch-backend=cu129
+uvx --from huggingface-hub hf download Qwen/Qwen3.6-35B-A3B-FP8 \
+  --revision 95a723d08a9490559dae23d0cff1d9466213d989 --cache-dir "${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}"
+sbatch scripts/oscar/shopping_llm.sbatch configs/experiments/shopping_llm.yaml
+```
+
+For a smaller live check, add `--condition no_reports --eval-seeds 200 --out <new-root>`.
+Without Slurm, point the pilot at a vLLM endpoint serving that checkpoint and setup via
+`HMARKET_LLM_BASE_URL`, then run `python -m hmarket.shopping.llm_pilot --config configs/experiments/shopping_llm.yaml`.
 
 ### LLM agents
 

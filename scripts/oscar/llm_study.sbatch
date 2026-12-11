@@ -19,16 +19,8 @@ set -euo pipefail
 source scripts/oscar/env.sh
 STUDY=${1:-configs/studies/llm_small.yaml}; OUT=${2:-results/llm_small}
 MODEL=${3:-qwen2.5:7b-instruct}; BASE=${4:-configs/experiments/llm_small.yaml}
-set +u; module load ollama/0.32.14-etiz; set -u   # Lmod is not nounset-safe; version pinned
-export OLLAMA_MODELS=${OLLAMA_MODELS:-$HOME/scratch/ollama_models}
-PORT=$(python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-export OLLAMA_HOST=127.0.0.1:$PORT HMARKET_LLM_BASE_URL=http://127.0.0.1:$PORT/v1
-ollama serve > "results/slurm/ollama-$SLURM_JOB_ID.log" 2>&1 &
-OLLAMA_PID=$!
-trap 'kill $OLLAMA_PID 2>/dev/null || true' EXIT
-for _ in $(seq 90); do curl -sf "http://$OLLAMA_HOST/api/tags" >/dev/null && break; sleep 2; done
-ollama list | awk 'NR > 1 {print $1}' | grep -qx "$MODEL" \
-    || { echo "model $MODEL not found in $OLLAMA_MODELS (see docs/oscar.md)" >&2; exit 1; }
+source scripts/oscar/ollama.sh
+start_ollama "$MODEL"
 mkdir -p "$OUT"
 python - "$BASE" "$MODEL" "$OUT/base.yaml" <<'PY'
 import sys, yaml

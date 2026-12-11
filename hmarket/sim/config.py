@@ -22,6 +22,8 @@ class EconomyConfig:
     money_risk_aversion: float = 0.0
     value_range: tuple[float, float] = (0.0, 20.0)
     p_ref: float = 10.0
+    one_purchase_per_minute: bool = True
+    seller_repricing_enabled: bool = True
 
     def __post_init__(self) -> None:
         self.value_range = tuple(self.value_range)
@@ -376,6 +378,10 @@ def config_hash(cfg: SimConfig) -> str:
     what a preset name means, so it changes the hash (and the run directory name) too. The
     persona library is folded in only when the config uses personas."""
     d = dump_config(cfg)
+    # Preserve hashes of historical markets that used both default rules.
+    for key in ("one_purchase_per_minute", "seller_repricing_enabled"):
+        if d["economy"][key] is True:
+            del d["economy"][key]
     for pop, keys in (("buyers", ("kind_ids", "preset_ids", "personas")), ("sellers", ("personas",))):
         for k in keys:  # empty per-id maps are omitted so older configs keep their hashes
             if not d[pop][k]:
